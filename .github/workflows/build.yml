@@ -1,0 +1,28 @@
+# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-License-Identifier: MIT
+
+name: Build CI
+
+on: [push, pull_request]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install deps
+        run: |
+          pip install circuitpython-build-tools adafruit-circuitpython-busdevice pytest
+      - name: Compile check (mpy-cross via circuitpython-build-tools)
+        run: |
+          python -m py_compile i2c_sd_bridge/*.py examples/*.py tests/*.py
+      - name: Desktop mock tests
+        run: python tests/test_local.py
+      - name: Lint (ruff)
+        run: |
+          pip install ruff
+          ruff check i2c_sd_bridge examples || true

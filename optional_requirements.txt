@@ -1,0 +1,4 @@
+# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-License-Identifier: MIT
+
+Adafruit-Blinka  # Linux/RPi test hosts only (not needed on CircuitPython boards)
