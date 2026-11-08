@@ -7,6 +7,7 @@ Runs 64 KB CRC round-trip at 100 kHz / 400 kHz / 1 MHz plus
 legacy battery. Pattern b[i] = (i*7+3)&0xFF, CRC32 must be D660AF09.
 """
 
+import binascii
 import gc
 import time
 
@@ -19,14 +20,6 @@ KBYTES = 65536
 SPEEDS = (100000, 400000, 1000000)
 
 
-def crc_update(crc, data):
-    for b in data:
-        crc ^= b
-        for _ in range(8):
-            crc = (0xEDB88320 ^ (crc >> 1)) if (crc & 1) else (crc >> 1)
-    return crc
-
-
 def roundtrip(bridge, hz, path):
     bridge._scl_hz = hz  # timeout scaling must match bus freq
     t0 = time.monotonic()
@@ -34,11 +27,12 @@ def roundtrip(bridge, hz, path):
     if w is None:
         print(f"RESULT hz={hz} open_w FAIL err={bridge.last_error}")
         return
-    chunk = bytearray(64)
+    # Prebuilt tile per 64B (pattern is periodic in 256B, tile per offset)
+    tiles = {}
     for off in range(0, KBYTES, 64):
-        for i in range(64):
-            chunk[i] = ((off + i) * 7 + 3) & 0xFF
-        if w.write(chunk) != 64:
+        tiles[off] = bytes((((off + i) * 7 + 3) & 0xFF) for i in range(64))
+    for off in range(0, KBYTES, 64):
+        if w.write(tiles[off]) != 64:
             print(f"RESULT hz={hz} write_short off={off} err={bridge.last_error}")
             return
     if not w.close():
@@ -50,22 +44,23 @@ def roundtrip(bridge, hz, path):
     if r is None:
         print(f"RESULT hz={hz} open_r FAIL err={bridge.last_error}")
         return
-    crc = 0xFFFFFFFF
+    crc = 0
     got = 0
     mism = 0
+    # Expected stream (same pattern, built once)
+    expect = bytes((((i) * 7 + 3) & 0xFF) for i in range(KBYTES))
     t1 = time.monotonic()
     while got < KBYTES:
         data = r.read(min(128, KBYTES - got))
         if not data:
             break
-        for i, b in enumerate(data):
-            if b != (((got + i) * 7 + 3) & 0xFF):
-                mism += 1
-        crc = crc_update(crc, data)
+        crc = binascii.crc32(data, crc)
+        if data != expect[got : got + len(data)]:
+            mism += 1
         got += len(data)
     r.close()
     rms = int((time.monotonic() - t1) * 1000)
-    hashv = crc ^ 0xFFFFFFFF
+    hashv = crc & 0xFFFFFFFF
     ok = got == KBYTES and mism == 0 and hashv == 0xD660AF09
     wk = KBYTES / (wms / 1000.0) / 1024 if wms else 0
     rk = KBYTES / (rms / 1000.0) / 1024 if rms else 0

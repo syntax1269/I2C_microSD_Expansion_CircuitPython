@@ -17,16 +17,22 @@
 
 ## 64 KB round-trip (pattern `(i*7+3)&0xFF`, CRC32 `D660AF09`)
 
+**How to read this table:** the first sweep used a bit-by-bit Python CRC
+(524k loop iterations) inside the timed read — it measured the interpreter,
+not the bus (reads 5.7 KB/s @ 1 MHz). Re-run with `binascii.crc32`
+(hardware-speed) + prebuilt tiles:
+
 | I2C | Write ms | Write KB/s | Read ms | Read KB/s | Hash | Verdict |
 |---|---|---|---|---|---|---|
-| 100 kHz (Sm) | 10 725 | 6.0 | 16 756 | 3.8 | `D660AF09` | **PASS** |
-| 400 kHz (Fm) | 5 556 | 11.5 | 12 102 | 5.3 | `D660AF09` | **PASS** |
-| 1 MHz (Fm+) | 4 618 | 13.9 | 11 261 | 5.7 | `D660AF09` | **PASS** |
+| 100 kHz (Sm) | 11 086 | 5.8 | 9 182 | 7.0 | `D660AF09` | **PASS** |
+| 400 kHz (Fm) | 5 735 | 11.2 | 4 843 | 13.2 | `D660AF09` | **PASS** |
+| 1 MHz (Fm+) | 4 764 | 13.4 | 3 994 | 16.0 | `D660AF09` | **PASS** |
 
-mismatches = 0 at every speed. CircuitPython's `busio` + Python CRC loop
-costs ~2.5× vs the Arduino ESP32 bench on reads (14.7 KB/s @ 1 MHz) —
-the same bridge does 22.5/23.0 KB/s from C++, the delta is host-side
-interpreted overhead, not the wire.
+mismatches = 0 at every speed. Raw (no CRC at all) drain: **7.1 / 14.8 /
+18.3 KB/s**; tile-write: **6.2 / 12.4 / 15.2 KB/s**. The S3 (240 MHz)
+is now on par with the Arduino ESP32 bench (19.0 / 14.7 @ 1 MHz) and
+faster than the 16 MHz Nano (9.5 / 11.0 @ 400 kHz) on reads — the earlier
+"slow" numbers were test-app overhead, not the library.
 
 Sweep code: `examples/sweep_s3.py` (run as `code.py`), poll 2 ms /
 flow 1 ms (tuned down from the C++ 10/2 ms defaults; no throughput change
