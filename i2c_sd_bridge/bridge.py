@@ -123,16 +123,25 @@ def _le32(b, off):
 class I2CSDBridge:
     """Host for the ATtiny3224 I2C SD Card Bridge (one open file at a time)."""
 
-    def __init__(self, i2c_device, scl_hz=400000, poll_ms=10, flow_poll_ms=2):
+    def __init__(self, i2c_device, scl_hz=400000, poll_ms=10, flow_poll_ms=2, address=config.DEFAULT_ADDRESS):
         """
-        :param i2c_device: ``adafruit_bus_device.i2c_device.I2CDevice`` for
-            this bridge (address already bound).
+        :param i2c_device: ``busio.I2C`` bus (wrapped automatically) or an
+            ``adafruit_bus_device.i2c_device.I2CDevice`` for this bridge.
         :param scl_hz: configured I2C clock (for timeout scaling only —
             the bus carries its own frequency).
         :param poll_ms: STATUS poll pause.
         :param flow_poll_ms: rxFree re-check while write-blocked.
+        :param address: 7-bit bridge address (used only when wrapping a bus).
         """
-        self._device = i2c_device
+        if hasattr(i2c_device, "write_then_readinto"):
+            # Already an I2CDevice — use as-is.
+            self._device = i2c_device
+        else:
+            # Raw busio.I2C — wrap it.
+            from adafruit_bus_device import i2c_device as _dev_mod
+
+            self._device = _dev_mod.I2CDevice(i2c_device, address, probe=False)
+        self._device_address = address
         self._scl_hz = scl_hz
         self._poll_ms = poll_ms
         self._flow_poll_ms = flow_poll_ms
