@@ -42,6 +42,9 @@ class MockI2CDevice:
         self._committed = 0
         self._version = b"18.7.6"
         self._short_read = 0  # bytes to truncate the next read by (0=off)
+        self._pa5_mode = 0
+        self._pb2_mode = 0
+        self._pb3_mode = 0
 
     # ---- lock ----
     def __enter__(self):
@@ -65,7 +68,7 @@ class MockI2CDevice:
 
     def _status_bytes(self):
         tx_avail = 0
-        if self._open_mode == "r" and self._open_path is not None:
+        if self._open_mode in ("r", "readfile") and self._open_path is not None:
             data = self._files.get(self._open_path, bytearray())
             rem = len(data) - self._read_pos
             tx_avail = min(128, max(0, rem))  # bridge TX buffer, 16-bit field
@@ -106,7 +109,37 @@ class MockI2CDevice:
         data = bytes(payload[start + 1 : end])
 
         if cmd == protocol.CMD_FILENAME:
+            if len(data) > 259:
+                raise OSError(3, "NACK filename overflow")
             self._filename = data.split(b"\x00")[0].decode("ascii", "replace")
+            return
+        # Pin / extension mode commands (NACK on out-of-range mode).
+        if cmd == protocol.CMD_PA5_SET_MODE:
+            if data and data[0] > 4:
+                raise OSError(3, "NACK mode")
+            self._pa5_mode = data[0] if data else 0
+            return
+        if cmd == protocol.CMD_PB2_SET_MODE:
+            if data and data[0] > 3:
+                raise OSError(3, "NACK mode")
+            self._pb2_mode = data[0] if data else 0
+            return
+        if cmd == protocol.CMD_PB3_SET_MODE:
+            if data and data[0] > 3:
+                raise OSError(3, "NACK mode")
+            self._pb3_mode = data[0] if data else 0
+            return
+        if cmd in (protocol.CMD_PA5_CONTROL, protocol.CMD_PB2_CONTROL, protocol.CMD_PB3_CONTROL):
+            mode = {protocol.CMD_PA5_CONTROL: getattr(self, "_pa5_mode", 0),
+                    protocol.CMD_PB2_CONTROL: getattr(self, "_pb2_mode", 0),
+                    protocol.CMD_PB3_CONTROL: getattr(self, "_pb3_mode", 0)}[cmd]
+            if mode >= 2:
+                raise OSError(3, "NACK control in input mode")
+            return
+        if cmd == protocol.CMD_I2C_SET_ADDR:
+            if not data or data[0] not in (0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F):
+                raise OSError(3, "NACK addr")
+            self.device_address = data[0]
             return
         if cmd == protocol.CMD_OPEN_WRITE:
             path = data.split(b"\x00")[0].decode("ascii", "replace")
@@ -199,15 +232,53 @@ class MockI2CDevice:
                 self._open_path = p
                 self._bump(0)
             return
+        if cmd == protocol.CMD_WRITE_FILE:
+            p = self._norm(self._filename)
+            self._files[p] = bytearray(data)
+            self._pending_result = len(data)
+            self._bump(len(data))
+            return
+        if cmd == protocol.CMD_APPEND_FILE:
+            p = self._norm(self._filename)
+            self._files.setdefault(p, bytearray())
+            self._files[p].extend(data)
+            self._pending_result = len(self._files[p])
+            self._bump(self._pending_result)
+            return
+        if cmd == protocol.CMD_READ_FILE:
+            p = self._norm(self._filename)
+            if p not in self._files:
+                self._state = protocol.ST_ERROR
+                self._bump(0)
+                return
+            self._open_path = p
+            self._open_mode = "readfile"
+            self._read_pos = 0
+            self._state = protocol.ST_TX_READY
+            self._bump(0)
+            return
         if cmd == protocol.CMD_FORMAT:
+            if data and data[0] > 1:
+                raise OSError(3, "NACK format mode")
             self._files = {}
             self._bump(0)
             return
         if cmd == protocol.CMD_CLOCK_SET:
+            if len(data) != 6:
+                raise OSError(3, "NACK clock len")
             self._bump(0)
             return
         if cmd == protocol.CMD_REBOOT:
             self._bump(0)
+            return
+        if cmd in (protocol.CMD_BITBANG_CLEAR, protocol.CMD_BITBANG_SET_MODE,
+                   protocol.CMD_BITBANG_BUFFER, protocol.CMD_BITBANG_EXECUTE):
+            if cmd == protocol.CMD_BITBANG_SET_MODE and data and data[0] != 5:
+                raise OSError(3, "NACK bitbang pin")
+            if cmd == protocol.CMD_BITBANG_BUFFER:
+                # [offLSB, offMSB, len, ...] — require exact shape
+                if len(data) < 3 or len(data) != 3 + data[2]:
+                    raise OSError(3, "NACK bitbang buffer")
             return
         raise OSError(3, "unknown cmd 0x%02x" % cmd)
 
@@ -241,6 +312,16 @@ class MockI2CDevice:
             data = bytes([0x10, 0x01])  # 0x0110 = 272 raw
         elif cmd == protocol.CMD_ADC_READ_PA5:
             data = bytes([0x34, 0x12, 0x00])
+        elif cmd == protocol.CMD_ADC_READ_PB3:
+            data = b"\xff"
+        elif cmd == protocol.CMD_PIN_STATE_READ:
+            data = b"\x00"
+        elif cmd == protocol.CMD_DIAG:
+            data = bytes(16)  # shipping zeros accepted by harness
+        elif cmd == protocol.CMD_DIAG2:
+            data = bytes(16)
+        elif cmd == protocol.CMD_SD_DIAG:
+            data = bytes(16)
         elif cmd == protocol.CMD_CARD_INFO:
             data = bytes(
                 [
@@ -256,7 +337,7 @@ class MockI2CDevice:
                 self._list_pos += len(data)
                 if self._list_pos >= len(self._list_payload):
                     self._open_mode = None
-            elif self._open_mode == "r" and self._open_path is not None:
+            elif self._open_mode in ("r", "readfile") and self._open_path is not None:
                 f = self._files[self._open_path]
                 remaining = len(f) - self._read_pos
                 take = min(want, remaining)

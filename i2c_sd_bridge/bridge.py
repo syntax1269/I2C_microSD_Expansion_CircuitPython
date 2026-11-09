@@ -133,13 +133,22 @@ class I2CSDBridge:
         :param flow_poll_ms: rxFree re-check while write-blocked.
         :param address: 7-bit bridge address (used only when wrapping a bus).
         """
+        self._bus = None
         if hasattr(i2c_device, "write_then_readinto"):
             # Already an I2CDevice — use as-is.
             self._device = i2c_device
+            # Try to recover the bus handle for later re-addressing.
+            for attr in ("i2c", "_i2c"):
+                try:
+                    self._bus = getattr(i2c_device, attr)
+                    break
+                except Exception:
+                    continue
         else:
             # Raw busio.I2C — wrap it.
             from adafruit_bus_device import i2c_device as _dev_mod
 
+            self._bus = i2c_device
             self._device = _dev_mod.I2CDevice(i2c_device, address, probe=False)
         self._device_address = address
         self._scl_hz = scl_hz
@@ -221,6 +230,34 @@ class I2CSDBridge:
             self._last_error = BridgeError.NO_BRIDGE
             return 0
 
+    def raw_write(self, cmd, data=b""):
+        """Raw command + STOP transaction (afulltest-style harness parity).
+
+        Returns True on ACK, False on NACK. Mirrors the ESP32 harness
+        ``bridgeSend(cmd, data, stop=true)``."""
+        return self._write(bytes([cmd]) + bytes(data))
+
+    def raw_read(self, cmd, n):
+        """Repeated-START read of n bytes. Returns bytes (short on error)."""
+        buf = bytearray(n)
+        got = self._write_then_read(bytes([cmd]), n, buf)
+        return bytes(buf[:got])
+
+    def set_address(self, addr):
+        """Switch to a new address (I2C_SET_ADDR tests).
+
+        The CircuitPython built-in I2CDevice is immutable (no
+        ``device_address`` attribute), so recreate the device object.
+        """
+        self._device_address = addr
+        if self._bus is not None:
+            try:
+                from adafruit_bus_device import i2c_device as _dev_mod
+
+                self._device = _dev_mod.I2CDevice(self._bus, addr, probe=False)
+            except Exception:
+                pass
+
     def read_status(self, st=None):
         """Read the 12-byte STATUS frame. Returns StatusFrame or None."""
         if st is None:
@@ -283,16 +320,17 @@ class I2CSDBridge:
         if st is not None:
             self._last_error = BridgeError.OK
             return True
-        # Try alternate addresses 0x6A-0x6F (swap device address live).
-        saved = self._device.device_address
+        # Try alternate addresses 0x6A-0x6F (recreate device; CP I2CDevice
+        # address is immutable, so mutate is not possible).
+        saved = self._device_address
         for addr in range(0x6A, 0x70):
             if addr == saved:
                 continue
-            self._device.device_address = addr
+            self.set_address(addr)
             if self.read_status() is not None:
                 self._last_error = BridgeError.OK
                 return True
-        self._device.device_address = saved
+        self.set_address(saved)
         self._last_error = BridgeError.NO_BRIDGE
         return False
 
