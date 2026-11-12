@@ -1,8 +1,8 @@
 # Wiring — ESP32-S3 Super Mini → I²C microSD Expansion module
 
 Direct hookup. The module PCB carries its own 5 V / 3.3 V level handling
-(NVT2002 bidirectional shifter); no pull-up resistors are fitted on the
-module — use your host/MCU internal pull-ups. Host hookup is **direct** (`SDA↔SDA`, `SCL↔SCL`,
+(NVT2002 bidirectional shifter); 3.3k pull-up resistors are fitted on the module (disable via underside trace cut);
+module (disable via underside trace cut); use your host/MC internal pull-ups. Host hookup is **direct** (`SDA↔SDA`, `SCL↔SCL`,
 common `GND`). **Do not add a discrete level shifter and do not add
 external pull-ups.** The ESP32-S3 is 3.3 V logic, so it mates 1:1.
 
@@ -22,8 +22,7 @@ and never apply 5 V and 3.3 V power at the same time. Common ground is
 mandatory. **Power is 5V *or* 3.3V, pick one, not both** — this bench used
 the 3.3 V path; a 5 V host uses the regulator path the same way.
 
-**Pull-ups: none fitted on module** — use host/MCU internal pull-ups. Add no
-external pull-ups.
+**Pull-ups: 3.3k fitted on module** — use host/MC internal pull-ups (disable via underside trace cut if host supplies its own). Add no external pull-ups.
 
 ## Why IO1 / IO2
 

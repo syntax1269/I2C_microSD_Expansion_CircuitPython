@@ -77,7 +77,7 @@ Connect your board to the module with just 4 wires:
 | 3.3 V or 5 V | Power (one only, never both) |
 
 - **No external level shifter** — the module handles 3.3 V / 5 V logic.
-- **No external pull-ups** — use your host/MCU internal pull-ups.
+- **Pull-ups:** 3.3k fitted on module (disable via underside trace cut if host supplies its own); 3.3k chosen over 4.7k for FM+ (1 MHz) I2C. — use your host/MCU internal pull-ups.
 - **Power: 5 V *or* 3.3 V, pick one** — never tie both to the same bus.
 
 ### ESP32-S3 Super Mini (validated)

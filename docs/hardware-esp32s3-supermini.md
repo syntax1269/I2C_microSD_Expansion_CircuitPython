@@ -20,7 +20,7 @@ Board target: **Generic ESP32S3 Supermini** on circuitpython.org
 
 Wiring to the I²C microSD Expansion module: see `docs/wiring-esp32s3.md`
 (SDA IO2/GP2 → PA2, SCL IO1/GP1 → PA3, 3V3 → module 3.3V in — power is
-5V *or* 3.3V, pick one, not both; no external pull-ups — none fitted, use host internal).
+5V *or* 3.3V, pick one, not both; pull-ups: 3.3k fitted (disable via underside trace cut if host supplies its own); use host internal).
 
 Tool note: PlatformIO's bundled `tool-esptoolpy` (2022) does not support
 `esp32s3` (only `esp32s3beta2`). `esptool v5.6.0` installed via

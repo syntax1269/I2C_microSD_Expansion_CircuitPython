@@ -5,7 +5,7 @@
 The I²C microSD Expansion module is a complete SD-card storage controller —
 embedded firmware that runs the card's filesystem and serves it over ordinary
 I²C to your host. Your microcontroller never runs a FAT stack, never needs SPI
-pins, never needs a level shifter or external pull-ups, and never needs megabytes
+pins, never needs a level shifter or external hardware, and never needs megabytes
 of RAM for file buffers. It holds the SD card; your code speaks plain file calls.
 
 ```
@@ -44,8 +44,8 @@ fileClose(f);
   than a small host has, or more than it wants to spend. The module takes the
   filesystem, so the host keeps only its application.
 - **Breadboard reality:** level shifters, 5 V/3.3 V fights, external pull-up
-  debates. The module PCB handles 3.3 V *or* 5 V logic on both sides; no external
-  pull-ups are fitted — the host's internal pull-ups are used directly.
+  debates. The module PCB handles 3.3 V *or* 5 V logic on both sides; 3.3k pull-ups are fitted (disable via underside trace cut); the host's
+  internal pull-ups are used when enabled.
 - **Crash safety:** writes must survive power loss. The module idle-guards (>4 s
   bus silence ⇒ flush + close), the host gates close on commit, and the library
   flow-paces writes so the module never overflows its buffers.
@@ -110,7 +110,7 @@ prefix; same mid-read; fresh 1 KB round-trip. All hosts pass.
 The module hides the card. The host gets files.
 
 - **Full controller:** FAT16/FAT32 + LFN + dirs + format + card info.
-- **Two-wire host interface:** SDA/SCL only; no pull-ups, no shifter, no SPI.
+- **Two-wire host interface:** SDA/SCL only; no external pull-ups needed, no shifter, no SPI.
 - **Full host ergonomics:** `open → write → read → sync → close`.
 - **Proven:** 64 KB CRC32 `D660AF09`, 0 mismatches @100/400 kHz/1 MHz.
 
