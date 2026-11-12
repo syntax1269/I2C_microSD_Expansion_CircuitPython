@@ -1,7 +1,7 @@
-# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
-"""mock_bridge — desktop in-memory bridge for tests (no hardware).
+"""mock_module — desktop in-memory module for tests (no hardware).
 
 Implements the subset of ``I2CDevice`` the library uses:
 
@@ -11,7 +11,7 @@ Implements the subset of ``I2CDevice`` the library uses:
   VERSION 0x0F, READ 0x23, CARD_INFO 0x29, TEMP 0x17, ADC 0x18),
 * ``__enter__/__exit__`` (lock no-op).
 
-State machine mirrors the real bridge closely enough for the suite:
+State machine mirrors the real module closely enough for the suite:
 
 * files are ``dict[path, bytearray]`` (paths normalized Casefold + strip
   leading slash, trailing slash treated as dir in legacy ops),
@@ -20,10 +20,10 @@ State machine mirrors the real bridge closely enough for the suite:
   bytes after CLOSE (sync polls ``result >= base+written``),
 * READ stages the file content into the TX buffer; txAvail = remaining,
 * LIST_DIR streams 'F'/'D'+NUL+size LE, 0xFF terminated,
-* append (0x04) appends without opening a bridge file (open+close per chunk).
+* append (0x04) appends without opening a module file (open+close per chunk).
 """
 
-from i2c_sd_bridge import protocol
+from i2c_microsd_module import protocol
 
 
 class MockI2CDevice:
@@ -37,7 +37,7 @@ class MockI2CDevice:
         self._write_pos = 0
         self._read_pos = 0
         self._op_done = 0
-        self._state = protocol.ST_IDLE
+        self._state = protocol.MODULE_ST_IDLE
         self._pending_result = 0
         self._committed = 0
         self._version = b"18.7.6"
@@ -71,7 +71,7 @@ class MockI2CDevice:
         if self._open_mode in ("r", "readfile") and self._open_path is not None:
             data = self._files.get(self._open_path, bytearray())
             rem = len(data) - self._read_pos
-            tx_avail = min(128, max(0, rem))  # bridge TX buffer, 16-bit field
+            tx_avail = min(128, max(0, rem))  # module TX buffer, 16-bit field
         if self._open_mode == "list":
             rem = len(getattr(self, "_list_payload", b"")) - getattr(self, "_list_pos", 0)
             tx_avail = min(128, max(0, rem))
@@ -79,7 +79,7 @@ class MockI2CDevice:
         if self._open_mode == "w":
             rx_free = 128
         st = self._state
-        err = protocol.ERR_NONE
+        err = protocol.MODULE_ERR_NONE
         out = bytearray(12)
         out[0] = 2  # rev
         out[1] = st
@@ -108,62 +108,62 @@ class MockI2CDevice:
         cmd = payload[start]
         data = bytes(payload[start + 1 : end])
 
-        if cmd == protocol.CMD_FILENAME:
+        if cmd == protocol.MODULE_CMD_FILENAME:
             if len(data) > 259:
                 raise OSError(3, "NACK filename overflow")
             self._filename = data.split(b"\x00")[0].decode("ascii", "replace")
             return
         # Pin / extension mode commands (NACK on out-of-range mode).
-        if cmd == protocol.CMD_PA5_SET_MODE:
+        if cmd == protocol.MODULE_CMD_PA5_SET_MODE:
             if data and data[0] > 4:
                 raise OSError(3, "NACK mode")
             self._pa5_mode = data[0] if data else 0
             return
-        if cmd == protocol.CMD_PB2_SET_MODE:
+        if cmd == protocol.MODULE_CMD_PB2_SET_MODE:
             if data and data[0] > 3:
                 raise OSError(3, "NACK mode")
             self._pb2_mode = data[0] if data else 0
             return
-        if cmd == protocol.CMD_PB3_SET_MODE:
+        if cmd == protocol.MODULE_CMD_PB3_SET_MODE:
             if data and data[0] > 3:
                 raise OSError(3, "NACK mode")
             self._pb3_mode = data[0] if data else 0
             return
-        if cmd in (protocol.CMD_PA5_CONTROL, protocol.CMD_PB2_CONTROL, protocol.CMD_PB3_CONTROL):
-            mode = {protocol.CMD_PA5_CONTROL: getattr(self, "_pa5_mode", 0),
-                    protocol.CMD_PB2_CONTROL: getattr(self, "_pb2_mode", 0),
-                    protocol.CMD_PB3_CONTROL: getattr(self, "_pb3_mode", 0)}[cmd]
+        if cmd in (protocol.MODULE_CMD_PA5_CONTROL, protocol.MODULE_CMD_PB2_CONTROL, protocol.MODULE_CMD_PB3_CONTROL):
+            mode = {protocol.MODULE_CMD_PA5_CONTROL: getattr(self, "_pa5_mode", 0),
+                    protocol.MODULE_CMD_PB2_CONTROL: getattr(self, "_pb2_mode", 0),
+                    protocol.MODULE_CMD_PB3_CONTROL: getattr(self, "_pb3_mode", 0)}[cmd]
             if mode >= 2:
                 raise OSError(3, "NACK control in input mode")
             return
-        if cmd == protocol.CMD_I2C_SET_ADDR:
+        if cmd == protocol.MODULE_CMD_I2C_SET_ADDR:
             if not data or data[0] not in (0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F):
                 raise OSError(3, "NACK addr")
             self.device_address = data[0]
             return
-        if cmd == protocol.CMD_OPEN_WRITE:
+        if cmd == protocol.MODULE_CMD_OPEN_WRITE:
             path = data.split(b"\x00")[0].decode("ascii", "replace")
             self._files[self._norm(path)] = bytearray()
             self._open_path = self._norm(path)
             self._open_mode = "w"
             self._write_pos = 0
-            self._state = protocol.ST_BUSY_SD
+            self._state = protocol.MODULE_ST_BUSY_SD
             self._bump(0)
             return
-        if cmd == protocol.CMD_OPEN_READ:
+        if cmd == protocol.MODULE_CMD_OPEN_READ:
             path = data.split(b"\x00")[0].decode("ascii", "replace")
             n = self._norm(path)
             if n not in self._files:
-                self._state = protocol.ST_ERROR
+                self._state = protocol.MODULE_ST_ERROR
                 self._bump(0)
                 return
             self._open_path = n
             self._open_mode = "r"
             self._read_pos = 0
-            self._state = protocol.ST_TX_READY
+            self._state = protocol.MODULE_ST_TX_READY
             self._bump(0)
             return
-        if cmd == protocol.CMD_WRITE:
+        if cmd == protocol.MODULE_CMD_WRITE:
             if self._open_mode != "w" or self._open_path is None:
                 raise OSError(3, "NACK data")
             f = self._files[self._open_path]
@@ -171,24 +171,24 @@ class MockI2CDevice:
                 raise OSError(3, "NACK data")
             f.extend(data)
             self._write_pos += len(data)
-            # Bridge commits bytes as the worker drains; surface progress
+            # module commits bytes as the worker drains; surface progress
             # via STATUS.result so sync() (waitForCommitted) can complete.
             self._pending_result = len(f)
             self._committed = self._pending_result
             return
-        if cmd == protocol.CMD_READ:
+        if cmd == protocol.MODULE_CMD_READ:
             # STOP variant used to prime the read (no payload)
             return
-        if cmd == protocol.CMD_CLOSE_FLUSH:
+        if cmd == protocol.MODULE_CMD_CLOSE_FLUSH:
             if self._open_mode == "w" and self._open_path is not None:
                 self._pending_result = len(self._files[self._open_path])
                 self._committed = self._pending_result
             self._open_path = None
             self._open_mode = None
-            self._state = protocol.ST_IDLE
+            self._state = protocol.MODULE_ST_IDLE
             self._bump(self._pending_result)
             return
-        if cmd == protocol.CMD_APPEND_FILE:
+        if cmd == protocol.MODULE_CMD_APPEND_FILE:
             p = self._norm(self._filename)
             self._files.setdefault(p, bytearray())
             self._files[p].extend(data)
@@ -196,86 +196,86 @@ class MockI2CDevice:
             self._bump(self._pending_result)
             return
         if cmd in (
-            protocol.CMD_FILE_SIZE,
-            protocol.CMD_FILE_EXISTS,
-            protocol.CMD_IS_DIRECTORY,
-            protocol.CMD_LIST_DIR,
-            protocol.CMD_MAKE_DIR,
-            protocol.CMD_REMOVE_DIR,
-            protocol.CMD_REMOVE_FILE,
+            protocol.MODULE_CMD_FILE_SIZE,
+            protocol.MODULE_CMD_FILE_EXISTS,
+            protocol.MODULE_CMD_IS_DIRECTORY,
+            protocol.MODULE_CMD_LIST_DIR,
+            protocol.MODULE_CMD_MAKE_DIR,
+            protocol.MODULE_CMD_REMOVE_DIR,
+            protocol.MODULE_CMD_REMOVE_FILE,
         ):
             p = self._norm(self._filename)
-            if cmd == protocol.CMD_FILE_SIZE:
+            if cmd == protocol.MODULE_CMD_FILE_SIZE:
                 self._bump(len(self._files.get(p, bytearray())))
-            elif cmd == protocol.CMD_IS_DIRECTORY:
+            elif cmd == protocol.MODULE_CMD_IS_DIRECTORY:
                 self._bump(1 if (p == "" or ("/" + p) in self._dirs) else 0)
-                self._state = protocol.ST_IDLE
-            elif cmd == protocol.CMD_FILE_EXISTS:
+                self._state = protocol.MODULE_ST_IDLE
+            elif cmd == protocol.MODULE_CMD_FILE_EXISTS:
                 self._bump(1 if p in self._files or ("/" + p) in self._dirs else 0)
                 if p not in self._files and self._filename != "/":
                     # keep result sticky, state idle
-                    self._state = protocol.ST_IDLE
-            elif cmd == protocol.CMD_MAKE_DIR:
+                    self._state = protocol.MODULE_ST_IDLE
+            elif cmd == protocol.MODULE_CMD_MAKE_DIR:
                 if p and p not in self._files:
                     self._dirs.add("/" + p)
                 self._bump(0)
-            elif cmd == protocol.CMD_REMOVE_FILE:
+            elif cmd == protocol.MODULE_CMD_REMOVE_FILE:
                 self._files.pop(p, None)
                 self._bump(0)
-            elif cmd == protocol.CMD_REMOVE_DIR:
+            elif cmd == protocol.MODULE_CMD_REMOVE_DIR:
                 self._dirs.discard("/" + p)
                 self._bump(0)
-            elif cmd == protocol.CMD_LIST_DIR:
+            elif cmd == protocol.MODULE_CMD_LIST_DIR:
                 self._list_payload = self._build_list()
                 self._list_pos = 0
                 self._open_mode = "list"
                 self._open_path = p
                 self._bump(0)
             return
-        if cmd == protocol.CMD_WRITE_FILE:
+        if cmd == protocol.MODULE_CMD_WRITE_FILE:
             p = self._norm(self._filename)
             self._files[p] = bytearray(data)
             self._pending_result = len(data)
             self._bump(len(data))
             return
-        if cmd == protocol.CMD_APPEND_FILE:
+        if cmd == protocol.MODULE_CMD_APPEND_FILE:
             p = self._norm(self._filename)
             self._files.setdefault(p, bytearray())
             self._files[p].extend(data)
             self._pending_result = len(self._files[p])
             self._bump(self._pending_result)
             return
-        if cmd == protocol.CMD_READ_FILE:
+        if cmd == protocol.MODULE_CMD_READ_FILE:
             p = self._norm(self._filename)
             if p not in self._files:
-                self._state = protocol.ST_ERROR
+                self._state = protocol.MODULE_ST_ERROR
                 self._bump(0)
                 return
             self._open_path = p
             self._open_mode = "readfile"
             self._read_pos = 0
-            self._state = protocol.ST_TX_READY
+            self._state = protocol.MODULE_ST_TX_READY
             self._bump(0)
             return
-        if cmd == protocol.CMD_FORMAT:
+        if cmd == protocol.MODULE_CMD_FORMAT:
             if data and data[0] > 1:
                 raise OSError(3, "NACK format mode")
             self._files = {}
             self._bump(0)
             return
-        if cmd == protocol.CMD_CLOCK_SET:
+        if cmd == protocol.MODULE_CMD_CLOCK_SET:
             if len(data) != 6:
                 raise OSError(3, "NACK clock len")
             self._bump(0)
             return
-        if cmd == protocol.CMD_REBOOT:
+        if cmd == protocol.MODULE_CMD_REBOOT:
             self._bump(0)
             return
-        if cmd in (protocol.CMD_BITBANG_CLEAR, protocol.CMD_BITBANG_SET_MODE,
-                   protocol.CMD_BITBANG_BUFFER, protocol.CMD_BITBANG_EXECUTE):
-            if cmd == protocol.CMD_BITBANG_SET_MODE and data and data[0] != 5:
+        if cmd in (protocol.MODULE_CMD_BITBANG_CLEAR, protocol.MODULE_CMD_BITBANG_SET_MODE,
+                   protocol.MODULE_CMD_BITBANG_BUFFER, protocol.MODULE_CMD_BITBANG_EXECUTE):
+            if cmd == protocol.MODULE_CMD_BITBANG_SET_MODE and data and data[0] != 5:
                 raise OSError(3, "NACK bitbang pin")
-            if cmd == protocol.CMD_BITBANG_BUFFER:
+            if cmd == protocol.MODULE_CMD_BITBANG_BUFFER:
                 # [offLSB, offMSB, len, ...] — require exact shape
                 if len(data) < 3 or len(data) != 3 + data[2]:
                     raise OSError(3, "NACK bitbang buffer")
@@ -304,25 +304,25 @@ class MockI2CDevice:
         cmd = out_buffer[out_start] if out_end - out_start >= 1 else None
         want = in_end - in_start
 
-        if cmd == protocol.CMD_STATUS:
+        if cmd == protocol.MODULE_CMD_STATUS:
             data = self._status_bytes()
-        elif cmd == protocol.CMD_VERSION:
+        elif cmd == protocol.MODULE_CMD_VERSION:
             data = self._version
-        elif cmd == protocol.CMD_TEMP_READ:
+        elif cmd == protocol.MODULE_CMD_TEMP_READ:
             data = bytes([0x10, 0x01])  # 0x0110 = 272 raw
-        elif cmd == protocol.CMD_ADC_READ_PA5:
+        elif cmd == protocol.MODULE_CMD_ADC_READ_PA5:
             data = bytes([0x34, 0x12, 0x00])
-        elif cmd == protocol.CMD_ADC_READ_PB3:
+        elif cmd == protocol.MODULE_CMD_ADC_READ_PB3:
             data = b"\xff"
-        elif cmd == protocol.CMD_PIN_STATE_READ:
+        elif cmd == protocol.MODULE_CMD_PIN_STATE_READ:
             data = b"\x00"
-        elif cmd == protocol.CMD_DIAG:
+        elif cmd == protocol.MODULE_CMD_DIAG:
             data = bytes(16)  # shipping zeros accepted by harness
-        elif cmd == protocol.CMD_DIAG2:
+        elif cmd == protocol.MODULE_CMD_DIAG2:
             data = bytes(16)
-        elif cmd == protocol.CMD_SD_DIAG:
+        elif cmd == protocol.MODULE_CMD_SD_DIAG:
             data = bytes(16)
-        elif cmd == protocol.CMD_CARD_INFO:
+        elif cmd == protocol.MODULE_CMD_CARD_INFO:
             data = bytes(
                 [
                     1,  # mounted
@@ -331,7 +331,7 @@ class MockI2CDevice:
                     0,
                 ]
             ) + (8388608).to_bytes(4, "little") + (1048576).to_bytes(4, "little") + (4096).to_bytes(2, "little") + (0).to_bytes(2, "little") + (2097152).to_bytes(4, "little") + (5000000).to_bytes(4, "little")
-        elif cmd == protocol.CMD_READ:
+        elif cmd == protocol.MODULE_CMD_READ:
             if self._open_mode == "list":
                 data = self._list_payload[self._list_pos : self._list_pos + want]
                 self._list_pos += len(data)
@@ -347,7 +347,7 @@ class MockI2CDevice:
                 data = bytes(f[self._read_pos : self._read_pos + take])
                 self._read_pos += len(data)
                 if self._read_pos >= len(f):
-                    self._state = protocol.ST_COMPLETE
+                    self._state = protocol.MODULE_ST_COMPLETE
             else:
                 data = b""
         else:
@@ -356,3 +356,7 @@ class MockI2CDevice:
         n = min(len(data), want)
         in_buffer[in_start : in_start + n] = data[:n]
         in_buffer[in_start + n : in_end] = bytes(in_end - in_start - n)
+
+
+
+

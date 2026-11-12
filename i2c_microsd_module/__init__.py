@@ -1,0 +1,53 @@
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
+# SPDX-License-Identifier: MIT
+
+"""i2c_microsd_module — host library for the I²C microSD Expansion.
+
+CircuitPython port of the I²C microSD Expansion Arduino host library
+(Arduino ``Wire`` library). Requires module firmware >= 18.7.6
+(protocol rev 2).
+
+The sketch owns the I2C bus (like ``Wire.begin()`` on Arduino)::
+
+    import board, busio
+    from i2c_microsd_module import I2CmicroSD
+
+    i2c = busio.I2C(board.GP1, board.GP0)  # device1
+    module = I2CmicroSD(i2c, scl_hz=400000)
+    module.begin()
+
+The library itself has no ``print()`` calls — all output is sketch-owned,
+mirroring the Arduino library rule (zero ``Serial`` in ``src/``).
+"""
+
+from .module import (
+    ModuleError,
+    ModuleFile,
+    CardInfo,
+    DirEntry,
+    I2CmicroSD,
+    StatusFrame,
+    open_file,
+)
+from . import protocol
+from . import config
+
+__version__ = "0.1.0"
+__repo__ = "https://github.com/I2C-SD-module/i2c_microsd_module_CircuitPython"
+
+__all__ = [
+    "ModuleError",
+    "ModuleFile",
+    "CardInfo",
+    "DirEntry",
+    "I2CmicroSD",
+    "StatusFrame",
+    "open_file",
+    "protocol",
+    "config",
+    "__version__",
+]
+
+
+
+

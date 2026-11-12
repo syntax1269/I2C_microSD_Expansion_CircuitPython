@@ -1,7 +1,7 @@
-# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
-"""sweep_s3 — full performance sweep for ESP32-S3 Super Mini.
+"""sweep_s3 — full performance sweep for ESP32-S3 Super Mini (I²C microSD Expansion).
 
 Runs 64 KB CRC round-trip at 100 kHz / 400 kHz / 1 MHz plus
 legacy battery. Pattern b[i] = (i*7+3)&0xFF, CRC32 must be D660AF09.
@@ -14,18 +14,18 @@ import time
 import board
 import busio
 
-from i2c_sd_bridge import I2CSDBridge
+from i2c_microsd_module import I2CmicroSD
 
 KBYTES = 65536
 SPEEDS = (100000, 400000, 1000000)
 
 
-def roundtrip(bridge, hz, path):
-    bridge._scl_hz = hz  # timeout scaling must match bus freq
+def roundtrip(module, hz, path):
+    module._scl_hz = hz  # timeout scaling must match bus freq
     t0 = time.monotonic()
-    w = bridge.open(path, "w")
+    w = module.open(path, "w")
     if w is None:
-        print(f"RESULT hz={hz} open_w FAIL err={bridge.last_error}")
+        print(f"RESULT hz={hz} open_w FAIL err={module.last_error}")
         return
     # Prebuilt tile per 64B (pattern is periodic in 256B, tile per offset)
     tiles = {}
@@ -33,16 +33,16 @@ def roundtrip(bridge, hz, path):
         tiles[off] = bytes((((off + i) * 7 + 3) & 0xFF) for i in range(64))
     for off in range(0, KBYTES, 64):
         if w.write(tiles[off]) != 64:
-            print(f"RESULT hz={hz} write_short off={off} err={bridge.last_error}")
+            print(f"RESULT hz={hz} write_short off={off} err={module.last_error}")
             return
     if not w.close():
-        print(f"RESULT hz={hz} close_w FAIL err={bridge.last_error}")
+        print(f"RESULT hz={hz} close_w FAIL err={module.last_error}")
         return
     wms = int((time.monotonic() - t0) * 1000)
 
-    r = bridge.open(path, "r")
+    r = module.open(path, "r")
     if r is None:
-        print(f"RESULT hz={hz} open_r FAIL err={bridge.last_error}")
+        print(f"RESULT hz={hz} open_r FAIL err={module.last_error}")
         return
     crc = 0
     got = 0
@@ -71,52 +71,56 @@ def roundtrip(bridge, hz, path):
 
 
 i2c = busio.I2C(board.IO1, board.IO2, frequency=400000)
-bridge = I2CSDBridge(i2c, scl_hz=400000, poll_ms=2, flow_poll_ms=1)
+module = I2CmicroSD(i2c, scl_hz=400000, poll_ms=2, flow_poll_ms=1)
 print("=== Sweep S3 ===")
-if not bridge.begin():
+if not module.begin():
     print("begin FAILED")
     raise SystemExit
-st = bridge.read_status()
+st = module.read_status()
 print(f"STATUS rev={st.rev} state={st.state}")
-print(f"version={bridge.version()!r}")
-ci = bridge.card_info()
+print(f"version={module.version()!r}")
+ci = module.card_info()
 if ci is not None:
     print(f"card mounted={ci.mounted} fat={ci.fat_type} sectors={ci.sector_count} free_clusters={ci.free_clusters}")
 
 print("legacy battery ...")
 ok = True
-ok &= bridge.mkdir("CPTEST")
+ok &= module.mkdir("CPTEST")
 print(f"mkdir CPTEST -> {ok}")
-print(f"isDir CPTEST -> {bridge.is_directory('CPTEST')}")
-print(f"exists CPTEST -> {bridge.exists('CPTEST')}")
-w = bridge.open("CPTEST/LEG.BIN", "w")
+print(f"isDir CPTEST -> {module.is_directory('CPTEST')}")
+print(f"exists CPTEST -> {module.exists('CPTEST')}")
+w = module.open("CPTEST/LEG.BIN", "w")
 if w is not None:
     w.write(b"HELLO-WORLD")
     w.close()
-f = bridge.open("CPTEST/LEG.BIN", "a")
+f = module.open("CPTEST/LEG.BIN", "a")
 if f is not None:
     f.write(b"!")
     f.close()
-print(f"size LEG.BIN = {bridge.file_size('CPTEST/LEG.BIN')} (expect 12)")
-print(f"exists LEG.BIN = {bridge.exists('CPTEST/LEG.BIN')}")
-entries = bridge.list_dir("CPTEST")
+print(f"size LEG.BIN = {module.file_size('CPTEST/LEG.BIN')} (expect 12)")
+print(f"exists LEG.BIN = {module.exists('CPTEST/LEG.BIN')}")
+entries = module.list_dir("CPTEST")
 print(f"list CPTEST = {len(entries)} entries")
 for e in entries:
     print(f"  {'D' if e.is_dir else 'F'} {e.name!r} {e.size}")
-bridge.remove("CPTEST/LEG.BIN")
-bridge.rmdir("CPTEST")
-print(f"cleanup mkdir/rmdir -> {bridge.last_error}")
+module.remove("CPTEST/LEG.BIN")
+module.rmdir("CPTEST")
+print(f"cleanup mkdir/rmdir -> {module.last_error}")
 
 for hz in SPEEDS:
     i2c.deinit()
     time.sleep(0.2)
     i2c = busio.I2C(board.IO1, board.IO2, frequency=hz)
-    bridge = I2CSDBridge(i2c, scl_hz=hz, poll_ms=2, flow_poll_ms=1)
-    if not bridge.begin():
+    module = I2CmicroSD(i2c, scl_hz=hz, poll_ms=2, flow_poll_ms=1)
+    if not module.begin():
         print(f"RESULT hz={hz} begin FAIL")
         continue
     gc.collect()
-    roundtrip(bridge, hz, "SWEEP64.BIN")
+    roundtrip(module, hz, "SWEEP64.BIN")
     time.sleep(0.5)
 
 print("=== Sweep S3 done ===")
+
+
+
+

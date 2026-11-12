@@ -2,7 +2,7 @@
 
 Port of ESP32 bench `afulltest` (52 checks). Hardware run 2026-11-08 on
 Generic ESP32S3 Supermini, CircuitPython 11.0.0-alpha.2, 400 kHz,
-64 KB round-trip.
+64 KB round-trip, I²C microSD Expansion module.
 
 ## Results: 53/53 PASS
 
@@ -80,4 +80,8 @@ follow check), so 53 vs harness 52.
 which does not exist on the CircuitPython built-in `I2CDevice`
 (C implementation, no `__dict__`). Address change now recreates the
 device object. Without the fix, `I2C_SET_ADDR-verify6A` fails (host
-stays at 0x6E after the bridge moves to 0x6A).
+stays at 0x6E after the module moves to 0x6A).
+
+
+
+

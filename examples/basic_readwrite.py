@@ -1,9 +1,9 @@
-# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
 """basic_readwrite — 64 KB flow-paced round-trip + CRC32.
 
-Port of BasicReadWrite.ino. Pattern b[i] = (i*7+3)&0xFF; CRC32 IEEE
+Port of BasicReadWrite.ino for the I²C microSD Expansion. Pattern b[i] = (i*7+3)&0xFF; CRC32 IEEE
 poly 0xEDB88320 must equal 0xD660AF09 on the 64 KB test vector.
 """
 
@@ -12,7 +12,7 @@ import time
 import board
 import busio
 
-from i2c_sd_bridge import I2CSDBridge
+from i2c_microsd_module import I2CmicroSD
 
 KBYTES = 65536
 PATH = "Example64K.BIN"
@@ -27,12 +27,12 @@ def crc_update(crc, data):
 
 
 i2c = busio.I2C(board.GP1, board.GP0)
-bridge = I2CSDBridge(i2c, scl_hz=400000)
-if not bridge.begin():
+module = I2CmicroSD(i2c, scl_hz=400000)
+if not module.begin():
     print("begin FAILED")
     raise SystemExit
 
-w = bridge.open(PATH, "w")
+w = module.open(PATH, "w")
 if w is None:
     print('open "w" FAILED')
     raise SystemExit
@@ -50,7 +50,7 @@ if not w.close():
     raise SystemExit
 print(f"wrote {KBYTES} B in {time.monotonic() - t0:.2f} s")
 
-r = bridge.open(PATH, "r")
+r = module.open(PATH, "r")
 if r is None:
     print('open "r" FAILED')
     raise SystemExit
@@ -73,3 +73,7 @@ r.close()
 hashv = crc ^ 0xFFFFFFFF
 print(f"read {got} B mismatches={mism} hash={hashv:08X}")
 print("BasicReadWrite: PASS" if got == KBYTES and mism == 0 and hashv == 0xD660AF09 else "BasicReadWrite: FAIL")
+
+
+
+

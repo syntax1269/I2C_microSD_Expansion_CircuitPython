@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
 name: Build CI
@@ -19,10 +19,12 @@ jobs:
           pip install circuitpython-build-tools adafruit-circuitpython-busdevice pytest
       - name: Compile check (mpy-cross via circuitpython-build-tools)
         run: |
-          python -m py_compile i2c_sd_bridge/*.py examples/*.py tests/*.py
+          python -m py_compile i2c_microsd_module/*.py examples/*.py tests/*.py
       - name: Desktop mock tests
         run: python tests/test_local.py
       - name: Lint (ruff)
         run: |
           pip install ruff
-          ruff check i2c_sd_bridge examples || true
+          ruff check i2c_microsd_module examples || true
+
+

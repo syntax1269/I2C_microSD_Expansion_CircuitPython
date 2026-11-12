@@ -1,7 +1,7 @@
-# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
-"""abrupt_s3 — 7 s I2C silence recovery (port of aabrupt).
+"""abrupt_s3 — 7 s I2C silence recovery for the I²C microSD Expansion (port of aabrupt).
 
 Phase 1: OPEN_WRITE + partial 2048 B write -> 7 s silence.
 Phase 2: STATUS/CARD_INFO alive, file == 2048 B prefix byte-perfect.
@@ -15,7 +15,7 @@ import time
 import board
 import busio
 
-from i2c_sd_bridge import I2CSDBridge
+from i2c_microsd_module import I2CmicroSD
 
 HZ = 400000
 fails = 0
@@ -29,7 +29,7 @@ def check(ok, what):
 
 
 i2c = busio.I2C(board.IO1, board.IO2, frequency=HZ)
-b = I2CSDBridge(i2c, scl_hz=HZ, poll_ms=2, flow_poll_ms=1)
+b = I2CmicroSD(i2c, scl_hz=HZ, poll_ms=2, flow_poll_ms=1)
 print("=== ABRUPT-STOP recovery (7 s silence x2) ===")
 if not b.begin():
     print("begin FAILED")
@@ -103,3 +103,7 @@ if w is not None:
         r.close()
 check(ok, "fresh 1 KB round-trip after aborts")
 print(f"=== {'ABRUPT PASS' if fails == 0 else 'ABRUPT FAIL'} ===")
+
+
+
+

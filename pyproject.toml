@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
 [build-system]
@@ -9,18 +9,18 @@ requires = [
 ]
 
 [project]
-name = "i2c-sd-bridge"
-description = "CircuitPython host library for the ATtiny3224 I2C SD Card Bridge (firmware >= 18.7.6, protocol rev 2)."
+name = "i2c-microSD-expansion"
+description = "CircuitPython host library for the I²C microSD Expansion."
 version = "0.1.0"
 readme = "README.md"
 authors = [
-    {name = "I2C SD Bridge contributors"}
+    {name = "I2C microSD Expansion contributors"}
 ]
-urls = {Homepage = "https://github.com/I2C-SD-Bridge/I2C_SD_Bridge_CircuitPython"}
+urls = {Homepage = "https://github.com/I2C-SD-module/i2c_microsd_module_CircuitPython"}
 keywords = [
     "i2c",
     "sd",
-    "bridge",
+    "module",
     "attiny",
     "micropython",
     "circuitpython",
@@ -36,8 +36,12 @@ classifiers = [
 dynamic = ["dependencies", "optional-dependencies"]
 
 [tool.setuptools]
-packages = ["i2c_sd_bridge"]
+packages = ["i2c_microsd_module"]
 
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
 optional-dependencies = {optional = {file = ["optional_requirements.txt"]}}
+
+
+
+

@@ -1,4 +1,4 @@
-# SPDX-FileCopyrightText: 2026 I2C SD Bridge contributors
+# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
 """Desktop tests (no hardware). Run: python tests/test_local.py"""
@@ -9,8 +9,8 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
-from mock_bridge import MockI2CDevice
-from i2c_sd_bridge import I2CSDBridge
+from mock_module import MockI2CDevice
+from i2c_microsd_module import I2CmicroSD
 
 
 def crc_update(crc, data):
@@ -21,12 +21,12 @@ def crc_update(crc, data):
     return crc
 
 
-def make_bridge():
-    return I2CSDBridge(MockI2CDevice(), scl_hz=400000)
+def make_module():
+    return I2CmicroSD(MockI2CDevice(), scl_hz=400000)
 
 
 def test_begin():
-    b = make_bridge()
+    b = make_module()
     assert b.begin(), f"begin failed, last_error={b.last_error}"
     st = b.read_status()
     assert st.rev == 2
@@ -38,7 +38,7 @@ def test_begin():
 
 
 def test_roundtrip_64k():
-    b = make_bridge()
+    b = make_module()
     assert b.begin()
     w = b.open("Example64K.BIN", "w")
     assert w is not None
@@ -71,7 +71,7 @@ def test_roundtrip_64k():
 
 
 def test_append_and_queries():
-    b = make_bridge()
+    b = make_module()
     assert b.begin()
     w = b.open("NANO.TXT", "w")
     assert w is not None
@@ -90,17 +90,17 @@ def test_append_and_queries():
 
 
 def test_timeout_scaling():
-    b = I2CSDBridge(MockI2CDevice(), scl_hz=100000)
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=100000)
     assert b.scale_timeout(15000) == 15000
-    b_low = I2CSDBridge(MockI2CDevice(), scl_hz=25000)
+    b_low = I2CmicroSD(MockI2CDevice(), scl_hz=25000)
     assert b_low.scale_timeout(15000) == 60000  # 15s * 100k/25k = 60s (also >=2x)
-    b_fast = I2CSDBridge(MockI2CDevice(), scl_hz=1000000)
+    b_fast = I2CmicroSD(MockI2CDevice(), scl_hz=1000000)
     assert b_fast.scale_timeout(15000) == 15000
     print("test_timeout_scaling PASS")
 
 
 def test_read_eof():
-    b = make_bridge()
+    b = make_module()
     assert b.begin()
     w = b.open("small.bin", "w")
     w.write(b"abc")
@@ -119,3 +119,7 @@ if __name__ == "__main__":
     test_timeout_scaling()
     test_read_eof()
     print("ALL PASS")
+
+
+
+

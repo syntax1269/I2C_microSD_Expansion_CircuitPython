@@ -8,7 +8,7 @@
 | Flash / PSRAM / SRAM | 4 MB XMC quad 3.3 V / 2 MB AP 3v3 (off) / 512 KB SRAM + 384 KB ROM |
 | Firmware | CircuitPython 11.0.0-alpha.2 (en_US `.bin`, `adafruit_bus_device` builtin) |
 | Host | USB-C native, pins IO1/IO2 (see `wiring-esp32s3.md`) |
-| Bridge | ATtiny3224 fw **18.7.6**, address `0x6E`, FAT16, `sectors=3862528`, `free_clusters=60002` |
+| module | I²C microSD Expansion fw **18.7.6**, address `0x6E`, FAT16, `sectors=3862528`, `free_clusters=60002` |
 
 ## Legacy battery (400 kHz)
 
@@ -37,3 +37,7 @@ faster than the 16 MHz Nano (9.5 / 11.0 @ 400 kHz) on reads — the earlier
 Sweep code: `examples/sweep_s3.py` (run as `code.py`), poll 2 ms /
 flow 1 ms (tuned down from the C++ 10/2 ms defaults; no throughput change
 — the bottleneck is per-transaction Python overhead, not the sleep).
+
+
+
+
