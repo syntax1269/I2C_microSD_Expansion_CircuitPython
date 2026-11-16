@@ -51,7 +51,8 @@ def roundtrip(module, hz, path):
     expect = bytes((((i) * 7 + 3) & 0xFF) for i in range(KBYTES))
     t1 = time.monotonic()
     while got < KBYTES:
-        data = r.read(min(128, KBYTES - got))
+        # v18.8.21: two staged 128 B TX buffers -> ask 256 per call.
+        data = r.read(min(256, KBYTES - got))
         if not data:
             break
         crc = binascii.crc32(data, crc)

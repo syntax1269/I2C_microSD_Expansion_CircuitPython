@@ -13,7 +13,11 @@ DEFAULT_ADDRESS = 0x6E
 # Master push size. module blocks are 128 B; 64 B stays inside every
 # CircuitPython I2C transaction buffer (RP2040/nRF/ESP32-S3).
 CHUNK_BYTES = 64
-READ_CHUNK_BYTES = 128
+# Bytes requested per READ drain. Firmware v18.8.21 stages up to 256 B across
+# both module TX buffers; busio sizes transactions per call, but a port that
+# caps a single transfer lower (e.g. nRF TWIM at 255) is handled by an
+# automatic 128 B fallback in module.read().
+READ_CHUNK_BYTES = 256
 
 POLL_MS = 10
 FLOW_POLL_MS = 2
@@ -25,6 +29,12 @@ COMMIT_TIMEOUT_MS = 30000
 # CircuitPython equivalent — CircuitPython buses buffer >= 128 B, so the
 # full LFN limit applies here.
 PATH_MAX = 260
+
+# Bit-bang frame/script payload per workspace write. One write is the command
+# byte + 3 header bytes (offset LSB, offset MSB, length) + payload, all in a
+# single bus transaction, so 120 keeps every core's buffer happy (the Arduino
+# library uses the same figure off AVR). The module workspace is 256 B.
+BITBANG_MAX = 120
 
 
 

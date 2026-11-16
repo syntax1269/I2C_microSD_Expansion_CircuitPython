@@ -3,6 +3,57 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-11-16
+
+### Added
+
+- **Full 256 B read drains, matching firmware v18.8.21.** `read_chunk_bytes()`
+  now reports the configured per-drain chunk and `set_read_chunk_bytes(n)`
+  raises it (clamped 1..256); firmware stages both 128 B TX buffers so one READ
+  can return up to 256 B. The read loop defaults to `config.READ_CHUNK_BYTES`
+  (256) and, if a port caps one bus transfer below the chunk, falls back to a
+  128 B drain and retries `read()` once — so the module `wire.set_buffer_size(256)`
+  (also recommended) is an opt-in optimiser, not a hard requirement.
+
+### Changed
+
+- `config.READ_CHUNK_BYTES` 128 → 256, and every read example (`basic_readwrite`,
+  `sweep_s3`, `exhaustive_s3`) now requests 256 B per call instead of 128.
+- Version bumped to 1.0.0 (`__init__.py`, `pyproject.toml`).
+
+## [0.2.0] - 2026-11-16
+
+### Added
+
+- **Expansion-pin control and the bit-bang engine** (matches the Arduino
+  library's v0.1.29 API): `set_pin_mode(pin, mode)`, `write_pin(pin, value)`,
+  `bitbang_set_mode(pin)`, `bitbang_buffer(offset, data, length=None)`,
+  `bitbang_execute(profile)`, `bitbang_clear()`, and the one-call
+  `show_neopixels(pin, grb, pixel_count=None)` for WS2812B strips. Frame and
+  script payloads are split into `config.BITBANG_MAX` (120 B) workspace writes
+  automatically.
+- `protocol.py`: `MODULE_PIN_PA5` / `MODULE_PIN_PB2` / `MODULE_PIN_PB3`,
+  `MODULE_BITBANG_PROFILE_NEOPIXEL` / `MODULE_BITBANG_PROFILE_SCRIPT`,
+  `BITBANG_WORKSPACE_SIZE` (256 B).
+- Examples `examples/neopixel_blit.py` (all off → primaries → chase → all off)
+  and `examples/bitbang_script.py` (2 s blink + 1 ms pulse burst), both
+  documenting the digital-output/mode-change, cleared-workspace and frame-time
+  rules.
+- Desktop coverage: `tests/test_pins_and_bitbang` plus bit-bang state in
+  `tests/mock_module.py` (workspace, buffered length, executed profile, selected
+  pin) — proves the 85-pixel frame limit, the 120/120/15 chunk split, the script
+  path and the INVALID rejections without hardware.
+- `docs/metrics.md`: throughput categorised by **FAT type and card type**, plus
+  the ESP32-S3 CircuitPython numbers and the JSON field map.
+
+### Changed
+
+- README rewritten to the current surface: pin/NeoPixel/bit-bang API, firmware
+  floor (v18.5.2 for pins and bit-bang, v18.8.0 for buffered-frame output), a
+  measured performance section split into module-side card categories and
+  CircuitPython host numbers, and the frame-timing rules.
+- Version bumped to 0.2.0 (`__init__.py`, `pyproject.toml`).
+
 ## [0.1.0] - 2026-11-08
 
 ### Added
@@ -17,7 +68,3 @@ All notable changes to the CircuitPython host library for the I²C microSD Expan
   the 64 KB CRC without hardware.
 - Dependency: `adafruit-circuitpython-busdevice>=5.2.17`. No `print()` in
   the library; all output is sketch-owned.
-
-
-
-

@@ -58,9 +58,11 @@ if r is None:
 crc = 0xFFFFFFFF
 got = 0
 mism = 0
-buf = bytearray(128)
+buf = bytearray(256)
 while got < KBYTES:
-    want = min(128, KBYTES - got)
+    # Ask for a full v18.8.21 drain (both of the module's 128 B TX buffers);
+    # read() chunks internally if the bus carries less.
+    want = min(256, KBYTES - got)
     data = r.read(want)
     if not data:
         break

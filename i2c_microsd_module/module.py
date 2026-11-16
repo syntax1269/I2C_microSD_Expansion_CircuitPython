@@ -112,6 +112,24 @@ class DirEntry:
         return f"{kind} {self.name!r} {self.size}"
 
 
+# Expansion pin -> module command byte (the pair is per pin on the wire).
+_PIN_IDS = (
+    protocol.MODULE_PIN_PA5,
+    protocol.MODULE_PIN_PB2,
+    protocol.MODULE_PIN_PB3,
+)
+_PIN_MODE_CMD = {
+    protocol.MODULE_PIN_PA5: protocol.MODULE_CMD_PA5_SET_MODE,
+    protocol.MODULE_PIN_PB2: protocol.MODULE_CMD_PB2_SET_MODE,
+    protocol.MODULE_PIN_PB3: protocol.MODULE_CMD_PB3_SET_MODE,
+}
+_PIN_CONTROL_CMD = {
+    protocol.MODULE_PIN_PA5: protocol.MODULE_CMD_PA5_CONTROL,
+    protocol.MODULE_PIN_PB2: protocol.MODULE_CMD_PB2_CONTROL,
+    protocol.MODULE_PIN_PB3: protocol.MODULE_CMD_PB3_CONTROL,
+}
+
+
 def _le16(b, off):
     return b[off] | (b[off + 1] << 8)
 
@@ -154,6 +172,7 @@ class I2CmicroSD:
         self._scl_hz = scl_hz
         self._poll_ms = poll_ms
         self._flow_poll_ms = flow_poll_ms
+        self._read_chunk = config.READ_CHUNK_BYTES
         self._last_error = ModuleError.OK
         self._file_open = False
         self._append_mode = False
@@ -188,6 +207,22 @@ class I2CmicroSD:
 
     def set_poll_interval(self, ms):
         self._poll_ms = ms
+
+    def set_read_chunk_bytes(self, n):
+        """Bytes requested per READ drain, clamped to 1..256.
+
+        Defaults to ``config.READ_CHUNK_BYTES`` (256, matching the v18.8.21
+        firmware's two staged 128 B TX buffers). Lower it for a bus/port that
+        cannot carry the full chunk in one transaction.
+        """
+        if n < 1:
+            n = 1
+        if n > 256:
+            n = 256
+        self._read_chunk = n
+
+    def read_chunk_bytes(self):
+        return self._read_chunk
 
     def scale_timeout(self, base_ms):
         """base * 100000/scl_hz, >= base, >= 2x below 50 kHz, cap 120 s."""
@@ -476,6 +511,110 @@ class I2CmicroSD:
         self._last_error = ModuleError.OK
         return out
 
+    # ---- expansion pins + bit-bang engine ----
+    def set_pin_mode(self, pin, mode):
+        """Put an expansion pin in ``mode`` (0 = digital output).
+
+        A mode change queues an EEPROM write on the module (the NVM stall
+        blocks it for ~3 ms), so allow ~150 ms before the next command.
+        """
+        cmd = _PIN_MODE_CMD.get(pin)
+        if cmd is None:
+            self._last_error = ModuleError.INVALID
+            return False
+        return self._write(bytes([cmd, mode & 0xFF]))
+
+    def write_pin(self, pin, value):
+        """Drive an output-mode expansion pin high (1) or low (0)."""
+        cmd = _PIN_CONTROL_CMD.get(pin)
+        if cmd is None:
+            self._last_error = ModuleError.INVALID
+            return False
+        return self._write(bytes([cmd, 1 if value else 0]))
+
+    def bitbang_set_mode(self, pin):
+        """Select the bit-bang engine's data pin (PA5 / PB2 / PB3).
+
+        This only selects the pin for the engine; it does not set its
+        direction -- call :meth:`set_pin_mode` first.
+        """
+        if pin not in _PIN_IDS:
+            self._last_error = ModuleError.INVALID
+            return False
+        return self._write(bytes([protocol.MODULE_CMD_BITBANG_SET_MODE, pin]))
+
+    def bitbang_buffer(self, offset, data, length=None):
+        """Copy bytes into the module's 256 B workspace at ``offset``.
+
+        Long payloads are split into ``config.BITBANG_MAX``-sized writes:
+        the 3-byte header and the payload must travel in one transaction.
+        Bytes addressed past the workspace end are dropped by the module.
+        """
+        if not data:
+            self._last_error = ModuleError.INVALID
+            return False
+        buf = bytes(data)
+        count = len(buf) if length is None else min(int(length), len(buf))
+        if count <= 0 or (offset + count) > 0xFFFF:
+            self._last_error = ModuleError.INVALID
+            return False
+        sent = 0
+        while sent < count:
+            chunk = count - sent
+            if chunk > config.BITBANG_MAX:
+                chunk = config.BITBANG_MAX
+            at = offset + sent
+            payload = bytes(
+                [
+                    protocol.MODULE_CMD_BITBANG_BUFFER,
+                    at & 0xFF,
+                    (at >> 8) & 0xFF,
+                    chunk,
+                ]
+            ) + buf[sent : sent + chunk]
+            if not self._write(payload):
+                return False
+            sent += chunk
+        return True
+
+    def bitbang_execute(self, profile):
+        """Run a bit-bang profile (0x01 NeoPixel, 0x02 script).
+
+        The module plays it from its own loop with interrupts masked, so
+        it serves no I2C until the blit or script finishes.
+        """
+        return self._write(bytes([protocol.MODULE_CMD_BITBANG_EXECUTE, profile & 0xFF]))
+
+    def bitbang_clear(self):
+        """Zero the workspace and the module's buffered-length mark."""
+        self._write(bytes([protocol.MODULE_CMD_BITBANG_CLEAR]))
+
+    def show_neopixels(self, pin, grb, pixel_count=None):
+        """Push a WS2812B frame (raw GRB triplets) and latch it.
+
+        ``grb`` holds three bytes per pixel, green first; ``pixel_count``
+        defaults to ``len(grb) // 3``. A frame holds at most 85 pixels
+        (255 of the 256 B workspace).
+
+        The pin must already be a digital output
+        (``set_pin_mode(pin, 0)``), and the sketch must leave a frame time
+        (~30 us/pixel plus the latch reset) before the next I2C command --
+        the module clocks the frame out after it ACKs the execute.
+        """
+        if not grb:
+            self._last_error = ModuleError.INVALID
+            return False
+        buf = bytes(grb)
+        count = len(buf) // 3 if pixel_count is None else int(pixel_count)
+        if count <= 0 or count * 3 > 255:
+            self._last_error = ModuleError.INVALID
+            return False
+        if not self.bitbang_set_mode(pin):
+            return False
+        if not self.bitbang_buffer(0, buf[: count * 3]):
+            return False
+        return self.bitbang_execute(protocol.MODULE_BITBANG_PROFILE_NEOPIXEL)
+
     def set_clock_time(self, year, month, day, hour, minute, second):
         """Write 6 B [Y,M,D,h,m,s] via 0x0E (STOP applies)."""
         ok = self._write(
@@ -756,7 +895,7 @@ class I2CmicroSD:
                 self._last_error = ModuleError.CARD_ERR
                 break
             if st.tx_avail > 0:
-                want = min(st.tx_avail, n - len(out), config.READ_CHUNK_BYTES)
+                want = min(st.tx_avail, n - len(out), self._read_chunk)
                 try:
                     with self._device:
                         got = bytearray(want)
@@ -767,6 +906,12 @@ class I2CmicroSD:
                     self._last_active = time.monotonic()
                     continue
                 except OSError:
+                    if want > 128:
+                        # This port caps one bus transaction below the
+                        # configured chunk (nRF TWIM is 255 B). Drop to the
+                        # always-safe 128 B and retry the drain.
+                        self._read_chunk = 128
+                        continue
                     self._last_error = ModuleError.CARD_ERR
                     break
             if st.state == protocol.MODULE_ST_COMPLETE:

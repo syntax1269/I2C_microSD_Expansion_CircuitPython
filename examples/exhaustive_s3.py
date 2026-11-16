@@ -145,7 +145,7 @@ if r is not None:
     mism = 0
     t1 = time.monotonic()
     while got < KBYTES:
-        data = r.read(min(128, KBYTES - got))
+        data = r.read(min(256, KBYTES - got))
         if not data:
             break
         crc = binascii.crc32(data, crc)
