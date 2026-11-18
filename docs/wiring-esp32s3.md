@@ -47,10 +47,10 @@ from i2c_microsd_module import I2CmicroSD
 # SCL = IO1, SDA = IO2. Frequency drives the bus;
 # scl_hz only feeds timeout scaling in the library.
 i2c = busio.I2C(board.IO1, board.IO2, frequency=400000)
-module = I2CmicroSD(i2c, scl_hz=400000)  # device 1 @ 0x6E
-module.begin()
+microSDexp = I2CmicroSD(i2c, scl_hz=400000)  # device 1 @ 0x6E
+microSDexp.begin()
 
-f = module.open("HELLO.TXT", "w")
+f = microSDexp.open("HELLO.TXT", "w")
 f.write(b"HELLO-WORLD")
 f.close()
 ```

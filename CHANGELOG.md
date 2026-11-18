@@ -3,6 +3,47 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2026-11-18
+
+### Changed
+
+- **Naming standardization** across the Qwiic Python driver family (Qwiic_Py +
+  CircuitPython host libraries). Generic identifiers renamed for a clean,
+  platform-consistent, uniquely-identifiable API: constants
+  `MODULE_*` → `MICROSDEXP_*`, classes `ModuleError` → `MicroSDExpError` and
+  `ModuleFile` → `MicroSDExpFile`, and driver instances `module` → `microSDexp`
+  (property, backing field, examples, docs, tests, mock). Makes the surface easy
+  to identify per product and easy to port between platforms.
+
+- Version bumped to 1.0.1 (`__init__.py`, `pyproject.toml`).
+
+### Fixed
+
+- **`version()` against firmware >= 18.8.0.** CMD 0x0F answers with a 112-byte
+  banner whose first line is the measured clock, so the old 17-byte read
+  returned `"Clock: 20000000 H"`. The driver now reads the full banner and
+  extracts the version token; `firmware_banner()` and `firmware_clock_hz()`
+  expose the full text. Verified on the ESP32-S3 bench (`18.8.22`).
+- **`format()` timing.** A FAT rebuild takes tens of seconds but used the 15 s
+  operation timeout. It now waits on its own 300 s budget.
+
+## [Unreleased]
+
+### Added
+
+- **`save_pin_mode()` (CMD_SAVEEEPROM, `0x1A`)** — persist the configured
+  expansion-pin modes + I²C address to the module EEPROM on an **explicit**
+  call. Pin modes take effect immediately via `set_pin_mode()` (in RAM);
+  `save_pin_mode()` writes them so they survive a reset/power loss.
+
+### Changed
+
+- **EEPROM is now save-on-command only.** `set_pin_mode()` applies immediately
+  in RAM but never writes EEPROM — the module persists only on an explicit
+  `save_pin_mode()`. A redundant `set_pin_mode(pin, same)` is a library-side
+  no-op (no bus transaction, no module EEPROM write), so dev-loop churn no
+  longer wears the EEPROM.
+
 ## [1.0.0] - 2026-11-16
 
 ### Added
@@ -32,8 +73,8 @@ All notable changes to the CircuitPython host library for the I²C microSD Expan
   `show_neopixels(pin, grb, pixel_count=None)` for WS2812B strips. Frame and
   script payloads are split into `config.BITBANG_MAX` (120 B) workspace writes
   automatically.
-- `protocol.py`: `MODULE_PIN_PA5` / `MODULE_PIN_PB2` / `MODULE_PIN_PB3`,
-  `MODULE_BITBANG_PROFILE_NEOPIXEL` / `MODULE_BITBANG_PROFILE_SCRIPT`,
+- `protocol.py`: `MICROSDEXP_PIN_PA5` / `MICROSDEXP_PIN_PB2` / `MICROSDEXP_PIN_PB3`,
+  `MICROSDEXP_BITBANG_PROFILE_NEOPIXEL` / `MICROSDEXP_BITBANG_PROFILE_SCRIPT`,
   `BITBANG_WORKSPACE_SIZE` (256 B).
 - Examples `examples/neopixel_blit.py` (all off → primaries → chase → all off)
   and `examples/bitbang_script.py` (2 s blink + 1 ms pulse burst), both

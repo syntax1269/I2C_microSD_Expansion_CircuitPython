@@ -15,16 +15,16 @@ The sketch owns the I2C bus (like ``Wire.begin()`` on Arduino)::
     from i2c_microsd_module import I2CmicroSD
 
     i2c = busio.I2C(board.GP1, board.GP0)  # device1
-    module = I2CmicroSD(i2c, scl_hz=400000)
-    module.begin()
+    microSDexp = I2CmicroSD(i2c, scl_hz=400000)
+    microSDexp.begin()
 
 The library itself has no ``print()`` calls — all output is sketch-owned,
 mirroring the Arduino library rule (zero ``Serial`` in ``src/``).
 """
 
 from .module import (
-    ModuleError,
-    ModuleFile,
+    MicroSDExpError,
+    MicroSDExpFile,
     CardInfo,
     DirEntry,
     I2CmicroSD,
@@ -34,12 +34,12 @@ from .module import (
 from . import protocol
 from . import config
 
-__version__ = "1.0.0"
+__version__ = "1.0.1"
 __repo__ = "https://github.com/I2C-SD-module/i2c_microsd_module_CircuitPython"
 
 __all__ = [
-    "ModuleError",
-    "ModuleFile",
+    "MicroSDExpError",
+    "MicroSDExpFile",
     "CardInfo",
     "DirEntry",
     "I2CmicroSD",

@@ -20,12 +20,12 @@ KBYTES = 65536
 SPEEDS = (100000, 400000, 1000000)
 
 
-def roundtrip(module, hz, path):
-    module._scl_hz = hz  # timeout scaling must match bus freq
+def roundtrip(microSDexp, hz, path):
+    microSDexp._scl_hz = hz  # timeout scaling must match bus freq
     t0 = time.monotonic()
-    w = module.open(path, "w")
+    w = microSDexp.open(path, "w")
     if w is None:
-        print(f"RESULT hz={hz} open_w FAIL err={module.last_error}")
+        print(f"RESULT hz={hz} open_w FAIL err={microSDexp.last_error}")
         return
     # Prebuilt tile per 64B (pattern is periodic in 256B, tile per offset)
     tiles = {}
@@ -33,16 +33,16 @@ def roundtrip(module, hz, path):
         tiles[off] = bytes((((off + i) * 7 + 3) & 0xFF) for i in range(64))
     for off in range(0, KBYTES, 64):
         if w.write(tiles[off]) != 64:
-            print(f"RESULT hz={hz} write_short off={off} err={module.last_error}")
+            print(f"RESULT hz={hz} write_short off={off} err={microSDexp.last_error}")
             return
     if not w.close():
-        print(f"RESULT hz={hz} close_w FAIL err={module.last_error}")
+        print(f"RESULT hz={hz} close_w FAIL err={microSDexp.last_error}")
         return
     wms = int((time.monotonic() - t0) * 1000)
 
-    r = module.open(path, "r")
+    r = microSDexp.open(path, "r")
     if r is None:
-        print(f"RESULT hz={hz} open_r FAIL err={module.last_error}")
+        print(f"RESULT hz={hz} open_r FAIL err={microSDexp.last_error}")
         return
     crc = 0
     got = 0
@@ -72,52 +72,52 @@ def roundtrip(module, hz, path):
 
 
 i2c = busio.I2C(board.IO1, board.IO2, frequency=400000)
-module = I2CmicroSD(i2c, scl_hz=400000, poll_ms=2, flow_poll_ms=1)
+microSDexp = I2CmicroSD(i2c, scl_hz=400000, poll_ms=2, flow_poll_ms=1)
 print("=== Sweep S3 ===")
-if not module.begin():
+if not microSDexp.begin():
     print("begin FAILED")
     raise SystemExit
-st = module.read_status()
+st = microSDexp.read_status()
 print(f"STATUS rev={st.rev} state={st.state}")
-print(f"version={module.version()!r}")
-ci = module.card_info()
+print(f"version={microSDexp.version()!r}")
+ci = microSDexp.card_info()
 if ci is not None:
     print(f"card mounted={ci.mounted} fat={ci.fat_type} sectors={ci.sector_count} free_clusters={ci.free_clusters}")
 
 print("legacy battery ...")
 ok = True
-ok &= module.mkdir("CPTEST")
+ok &= microSDexp.mkdir("CPTEST")
 print(f"mkdir CPTEST -> {ok}")
-print(f"isDir CPTEST -> {module.is_directory('CPTEST')}")
-print(f"exists CPTEST -> {module.exists('CPTEST')}")
-w = module.open("CPTEST/LEG.BIN", "w")
+print(f"isDir CPTEST -> {microSDexp.is_directory('CPTEST')}")
+print(f"exists CPTEST -> {microSDexp.exists('CPTEST')}")
+w = microSDexp.open("CPTEST/LEG.BIN", "w")
 if w is not None:
     w.write(b"HELLO-WORLD")
     w.close()
-f = module.open("CPTEST/LEG.BIN", "a")
+f = microSDexp.open("CPTEST/LEG.BIN", "a")
 if f is not None:
     f.write(b"!")
     f.close()
-print(f"size LEG.BIN = {module.file_size('CPTEST/LEG.BIN')} (expect 12)")
-print(f"exists LEG.BIN = {module.exists('CPTEST/LEG.BIN')}")
-entries = module.list_dir("CPTEST")
+print(f"size LEG.BIN = {microSDexp.file_size('CPTEST/LEG.BIN')} (expect 12)")
+print(f"exists LEG.BIN = {microSDexp.exists('CPTEST/LEG.BIN')}")
+entries = microSDexp.list_dir("CPTEST")
 print(f"list CPTEST = {len(entries)} entries")
 for e in entries:
     print(f"  {'D' if e.is_dir else 'F'} {e.name!r} {e.size}")
-module.remove("CPTEST/LEG.BIN")
-module.rmdir("CPTEST")
-print(f"cleanup mkdir/rmdir -> {module.last_error}")
+microSDexp.remove("CPTEST/LEG.BIN")
+microSDexp.rmdir("CPTEST")
+print(f"cleanup mkdir/rmdir -> {microSDexp.last_error}")
 
 for hz in SPEEDS:
     i2c.deinit()
     time.sleep(0.2)
     i2c = busio.I2C(board.IO1, board.IO2, frequency=hz)
-    module = I2CmicroSD(i2c, scl_hz=hz, poll_ms=2, flow_poll_ms=1)
-    if not module.begin():
+    microSDexp = I2CmicroSD(i2c, scl_hz=hz, poll_ms=2, flow_poll_ms=1)
+    if not microSDexp.begin():
         print(f"RESULT hz={hz} begin FAIL")
         continue
     gc.collect()
-    roundtrip(module, hz, "SWEEP64.BIN")
+    roundtrip(microSDexp, hz, "SWEEP64.BIN")
     time.sleep(0.5)
 
 print("=== Sweep S3 done ===")

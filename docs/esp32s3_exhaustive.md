@@ -1,8 +1,13 @@
 # Exhaustive command-table test — ESP32-S3 Super Mini
 
+> This run (firmware 18.7.6) also proved the bit-bang command set the
+> CircuitPython pin/NeoPixel API depends on: `0x2B` SET_MODE, `0x2C` BUFFER,
+> `0x2D` EXECUTE and `0x2E` CLEAR all ACK. See `docs/metrics.md` for the
+> performance picture by FAT type and card type.
+
 Port of ESP32 bench `afulltest` (52 checks). Hardware run 2026-11-08 on
 Generic ESP32S3 Supermini, CircuitPython 11.0.0-alpha.2, 400 kHz,
-64 KB round-trip, I²C microSD Expansion module.
+64 KB round-trip, I²C microSD Expansion microSDexp.
 
 ## Results: 53/53 PASS
 

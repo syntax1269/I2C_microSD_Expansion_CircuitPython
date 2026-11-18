@@ -27,12 +27,12 @@ def crc_update(crc, data):
 
 
 i2c = busio.I2C(board.GP1, board.GP0)
-module = I2CmicroSD(i2c, scl_hz=400000)
-if not module.begin():
+microSDexp = I2CmicroSD(i2c, scl_hz=400000)
+if not microSDexp.begin():
     print("begin FAILED")
     raise SystemExit
 
-w = module.open(PATH, "w")
+w = microSDexp.open(PATH, "w")
 if w is None:
     print('open "w" FAILED')
     raise SystemExit
@@ -50,7 +50,7 @@ if not w.close():
     raise SystemExit
 print(f"wrote {KBYTES} B in {time.monotonic() - t0:.2f} s")
 
-r = module.open(PATH, "r")
+r = microSDexp.open(PATH, "r")
 if r is None:
     print('open "r" FAILED')
     raise SystemExit

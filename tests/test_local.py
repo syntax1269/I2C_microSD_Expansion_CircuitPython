@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mock_module import MockI2CDevice
-from i2c_microsd_module import I2CmicroSD
+from i2c_microsd_module import I2CmicroSD, MicroSDExpError, protocol
 
 
 def crc_update(crc, data):
@@ -21,12 +21,12 @@ def crc_update(crc, data):
     return crc
 
 
-def make_module():
+def make_microSDexp():
     return I2CmicroSD(MockI2CDevice(), scl_hz=400000)
 
 
 def test_begin():
-    b = make_module()
+    b = make_microSDexp()
     assert b.begin(), f"begin failed, last_error={b.last_error}"
     st = b.read_status()
     assert st.rev == 2
@@ -38,7 +38,7 @@ def test_begin():
 
 
 def test_roundtrip_64k():
-    b = make_module()
+    b = make_microSDexp()
     assert b.begin()
     w = b.open("Example64K.BIN", "w")
     assert w is not None
@@ -71,7 +71,7 @@ def test_roundtrip_64k():
 
 
 def test_append_and_queries():
-    b = make_module()
+    b = make_microSDexp()
     assert b.begin()
     w = b.open("NANO.TXT", "w")
     assert w is not None
@@ -89,6 +89,63 @@ def test_append_and_queries():
     print("test_append_and_queries PASS")
 
 
+def test_pins_and_bitbang():
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+
+    # Pin control: mode 0 = digital output, then a level write.
+    assert b.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)
+    assert b.write_pin(protocol.MICROSDEXP_PIN_PB2, 1)
+    assert dev._pb2_mode == 0
+    assert not b.set_pin_mode(99, 0) and b.last_error == MicroSDExpError.INVALID
+
+    # NeoPixel frame: 4 px, one GRB triplet per pixel.
+    frame = bytes([0, 40, 0] * 4)
+    assert b.show_neopixels(protocol.MICROSDEXP_PIN_PA5, frame)
+    assert dev._bb_pin == protocol.MICROSDEXP_PIN_PA5
+    assert dev._bb_profile == protocol.MICROSDEXP_BITBANG_PROFILE_NEOPIXEL
+    assert bytes(dev._bb_ws[:12]) == frame and dev._bb_len == 12
+
+    # 85 px = 255 B is the frame limit and splits into 120/120/15 writes.
+    big = bytes((i * 5 + 1) & 0xFF for i in range(85 * 3))
+    assert b.show_neopixels(protocol.MICROSDEXP_PIN_PB3, big)
+    assert bytes(dev._bb_ws[: len(big)]) == big and dev._bb_len == 255
+
+    # 86 px would need 258 B: rejected before any bus traffic.
+    assert not b.show_neopixels(protocol.MICROSDEXP_PIN_PA5, bytes(86 * 3))
+    assert b.last_error == MicroSDExpError.INVALID
+
+    # Script profile: SET_HIGH, DELAY_MS 200, SET_LOW, DELAY_MS 200, LOOP 5.
+    script = bytes([0x01, 0x04, 200, 0x02, 0x04, 200, 0x05, 0x00, 5])
+    b.bitbang_clear()
+    assert dev._bb_len == 0
+    assert b.bitbang_buffer(0, script)
+    assert b.bitbang_execute(protocol.MICROSDEXP_BITBANG_PROFILE_SCRIPT)
+    assert bytes(dev._bb_ws[: len(script)]) == script
+    assert dev._bb_profile == protocol.MICROSDEXP_BITBANG_PROFILE_SCRIPT
+
+    assert not b.bitbang_set_mode(7) and b.last_error == MicroSDExpError.INVALID
+    print("test_pins_and_bitbang PASS")
+
+
+def test_save_pin_mode_on_command_only():
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    dev = b._device
+    assert dev._eeprom_saved is False
+    # save before anything else is a no-op on state, still no auto-persist:
+    assert b.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)
+    assert dev._eeprom_saved is False  # setting a mode never writes EEPROM
+    assert b.save_pin_mode()             # explicit -> save is recorded
+    assert dev._eeprom_saved is True
+    # idempotent: saving again after more churn is still just the command.
+    assert b.set_pin_mode(protocol.MICROSDEXP_PIN_PB3, 1)
+    assert b.save_pin_mode()
+    assert dev._eeprom_saved is True
+    print("test_save_pin_mode_on_command_only PASS")
+
+
 def test_timeout_scaling():
     b = I2CmicroSD(MockI2CDevice(), scl_hz=100000)
     assert b.scale_timeout(15000) == 15000
@@ -100,7 +157,7 @@ def test_timeout_scaling():
 
 
 def test_read_eof():
-    b = make_module()
+    b = make_microSDexp()
     assert b.begin()
     w = b.open("small.bin", "w")
     w.write(b"abc")
@@ -116,6 +173,8 @@ if __name__ == "__main__":
     test_begin()
     test_roundtrip_64k()
     test_append_and_queries()
+    test_pins_and_bitbang()
+    test_save_pin_mode_on_command_only()
     test_timeout_scaling()
     test_read_eof()
     print("ALL PASS")

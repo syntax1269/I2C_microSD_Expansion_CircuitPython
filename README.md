@@ -15,13 +15,13 @@ WS2812B strip or plays a timed token script with no host involvement at all.
 
 | You want… | Without the module | With the module |
 |---|---|---|
-| Write a file | FAT library + SPI + 4+ pins + shifter | `module.open("log.csv", "a") → write() → close()` |
-| Read a file | Same, plus RAM for buffers | `module.open("data.bin", "r") → read()` |
-| List a directory | FAT directory parsing | `module.list_dir("/")` returns entries |
-| Check card info | Mount volume, read CSD | `module.card_info()` returns capacity + FAT type |
+| Write a file | FAT library + SPI + 4+ pins + shifter | `microSDexp.open("log.csv", "a") → write() → close()` |
+| Read a file | Same, plus RAM for buffers | `microSDexp.open("data.bin", "r") → read()` |
+| List a directory | FAT directory parsing | `microSDexp.list_dir("/")` returns entries |
+| Check card info | Mount volume, read CSD | `microSDexp.card_info()` returns capacity + FAT type |
 | Long filenames | LFN support adds code size | Works out of the box (259 char paths) |
-| Drive a WS2812B strip | LED library + PIO/RMT + extra pins | `module.show_neopixels(pin, grb, count)` |
-| Toggle or pulse a spare pin | One more GPIO + a timer | `module.set_pin_mode(pin, 0)` / `write_pin(pin, v)` |
+| Drive a WS2812B strip | LED library + PIO/RMT + extra pins | `microSDexp.show_neopixels(pin, grb, count)` |
+| Toggle or pulse a spare pin | One more GPIO + a timer | `microSDexp.set_pin_mode(pin, 0)` / `write_pin(pin, v)` |
 
 One file is open at a time (by design). `close()` waits until the data is
 actually committed to the card — no surprises on power-off.
@@ -34,18 +34,18 @@ from i2c_microsd_module import I2CmicroSD
 
 # ESP32-S3 Super Mini: IO1=SCL, IO2=SDA (RP2040: GP1/GP0)
 i2c = busio.I2C(board.IO1, board.IO2, frequency=400000)
-module = I2CmicroSD(i2c, scl_hz=400000)
+microSDexp = I2CmicroSD(i2c, scl_hz=400000)
 
-if not module.begin():
-    raise SystemExit("module not found")
+if not microSDexp.begin():
+    raise SystemExit("microSD expansion not found")
 
 # Write a file
-f = module.open("HELLO.TXT", "w")
+f = microSDexp.open("HELLO.TXT", "w")
 f.write(b"HELLO-WORLD")
 f.close()
 
 # Read it back
-r = module.open("HELLO.TXT", "r")
+r = microSDexp.open("HELLO.TXT", "r")
 print(r.read(32))  # b'HELLO-WORLD'
 r.close()
 ```
@@ -57,7 +57,7 @@ clock (100 kHz / 400 kHz / 1 MHz).
 **Module firmware:** the file API needs v18.5.x or newer; the pin and
 bit-bang API (`set_pin_mode`, `write_pin`, `bitbang_*`, `show_neopixels`)
 needs **v18.5.2**, and sending only the buffered frame bytes (so a cleared
-workspace really goes dark) needs **v18.8.0**. `module.version()` reports
+workspace really goes dark) needs **v18.8.0**. `microSDexp.version()` reports
 what the module is running.
 
 ## 3. Install
@@ -113,13 +113,13 @@ Create a module instance. `i2c` is a `busio.I2C` bus you create and own.
 `address` is the I²C address (default `0x6E`). `scl_hz` feeds timeout scaling.
 
 ```python
-module = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
+microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
 ```
 
 Or use the convenience builder:
 
 ```python
-module = I2CmicroSD.from_bus(i2c, address=0x6E)
+microSDexp = I2CmicroSD.from_bus(i2c, address=0x6E)
 ```
 
 ### `begin()`
@@ -127,26 +127,26 @@ module = I2CmicroSD.from_bus(i2c, address=0x6E)
 Probe the module on the I²C bus. Returns `True` when the module responds.
 
 ```python
-if not module.begin():
-    raise SystemExit("module not found")
+if not microSDexp.begin():
+    raise SystemExit("microSD expansion not found")
 ```
 
 ### `open(path, mode)`
 
 Open a file. Mode is `"r"` (read), `"w"` (write/create), or `"a"` (append).
-Returns `ModuleFile` or `None`.
+Returns `MicroSDExpFile` or `None`.
 
 ```python
-f = module.open("data.log", "w")
+f = microSDexp.open("data.log", "w")
 f.write(b"sensor reading\n")
 f.close()
 
-r = module.open("data.log", "r")
+r = microSDexp.open("data.log", "r")
 print(r.read(64))
 r.close()
 ```
 
-### `ModuleFile.write(data)` / `read(n)`
+### `MicroSDExpFile.write(data)` / `read(n)`
 
 Read or write bytes to the open file. Writes are flow-paced automatically.
 
@@ -155,7 +155,7 @@ f.write(b"hello world")
 data = r.read(128)
 ```
 
-### `ModuleFile.sync()` / `close()`
+### `MicroSDExpFile.sync()` / `close()`
 
 `sync()` waits until all written bytes are committed to the card.
 `close()` closes the file (and syncs if writing).
@@ -165,9 +165,9 @@ data = r.read(128)
 Query the card without opening a file.
 
 ```python
-if module.exists("data.bin"):
-    sz = module.file_size("data.bin")
-    if not module.is_directory("data.bin"):
+if microSDexp.exists("data.bin"):
+    sz = microSDexp.file_size("data.bin")
+    if not microSDexp.is_directory("data.bin"):
         # it's a file
 ```
 
@@ -176,8 +176,8 @@ if module.exists("data.bin"):
 Create directories, remove empty directories, or delete files.
 
 ```python
-module.mkdir("logs")
-module.remove("temp.tmp")
+microSDexp.mkdir("logs")
+microSDexp.remove("temp.tmp")
 ```
 
 ### `list_dir(path, max_entries=64)`
@@ -185,7 +185,7 @@ module.remove("temp.tmp")
 List a directory. Returns a list of `DirEntry` (name, size, is_dir).
 
 ```python
-entries = module.list_dir("/", max_entries=32)
+entries = microSDexp.list_dir("/", max_entries=32)
 for e in entries:
     kind = "D" if e.is_dir else "F"
     print(f"{kind} {e.name} {e.size}")
@@ -196,11 +196,11 @@ for e in entries:
 Read module status and card information.
 
 ```python
-ver = module.version()           # version string, e.g. "18.8.19"
-temp = module.temperature_k()    # die temperature raw
-adc  = module.adc_pa5()          # PA5 ADC raw (0xFFFF = unavailable)
+ver = microSDexp.version()           # version string, e.g. "18.8.19"
+temp = microSDexp.temperature_k()    # die temperature raw
+adc  = microSDexp.adc_pa5()          # PA5 ADC raw (0xFFFF = unavailable)
 
-info = module.card_info()        # mounted, FAT type, sectors, free clusters
+info = microSDexp.card_info()        # mounted, FAT type, sectors, free clusters
 ```
 
 `CardInfo` carries `mounted`, `fat_type`, `card_type`, `sector_count`,
@@ -209,16 +209,36 @@ negotiated, which is one of the three things that set throughput (see §7).
 
 ### `set_pin_mode(pin, mode)` / `write_pin(pin, value)`
 
-Control one of the module's expansion pins: `protocol.MODULE_PIN_PA5`,
-`MODULE_PIN_PB2` or `MODULE_PIN_PB3`. Mode `0` is digital output; other mode
-values are forwarded to the module unchanged. A mode change queues an EEPROM
-write on the module, so allow ~150 ms before the next command.
+Control one of the module's expansion pins: `protocol.MICROSDEXP_PIN_PA5`,
+`MICROSDEXP_PIN_PB2` or `MICROSDEXP_PIN_PB3`. Mode `0` is digital output; other mode
+values are forwarded to the module unchanged. The mode takes effect immediately,
+but **persisting** it to the module's EEPROM is explicit-only — change modes as
+much as you like and call :ref:`save_pin_mode <save_pin_mode>` once when you are
+final. The module never writes EEPROM on a mode change, so dev-loop churn does
+not wear it. An out-of-range mode is rejected.
 
 ```python
 from i2c_microsd_module import protocol
 
-module.set_pin_mode(protocol.MODULE_PIN_PB2, 0)
-module.write_pin(protocol.MODULE_PIN_PB2, 1)
+microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)
+microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 1)
+```
+
+### `save_pin_mode()` {#save_pin_mode}
+
+Persist the currently configured expansion-pin modes and the I²C address to the
+module's EEPROM so they survive a reset or power loss. Sends `CMD_SAVEEEPROM`
+(`0x1A`, STOP only, no payload); each mode already took effect in RAM via
+`set_pin_mode`, so this is the one moment the config sticks. It is **explicit
+only** — nothing auto-persists on a mode change, so a redundant call (nothing
+changed since the last save) is harmless. When you are certain the pin modes and
+address are final, call `save_pin_mode()` once at teardown:
+
+```python
+microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)
+microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 1)
+...
+microSDexp.save_pin_mode()   # config is final: write it to EEPROM
 ```
 
 ### `show_neopixels(pin, grb, pixel_count=None)`
@@ -234,9 +254,9 @@ from i2c_microsd_module import protocol
 frame = bytearray(8 * 3)
 frame[1] = 40                      # first pixel: a little red
 
-module.set_pin_mode(protocol.MODULE_PIN_PA5, 0)   # required: digital output
-module.bitbang_clear()                            # drop any longer earlier frame
-module.show_neopixels(protocol.MODULE_PIN_PA5, frame, 8)
+microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PA5, 0)   # required: digital output
+microSDexp.bitbang_clear()                            # drop any longer earlier frame
+microSDexp.show_neopixels(protocol.MICROSDEXP_PIN_PA5, frame, 8)
 time.sleep(0.003)                                 # frame is clocked out after the ACK
 ```
 
@@ -251,7 +271,7 @@ Three things the library cannot do for you:
 
 Frame limit: the module workspace is 256 bytes, so a frame is at most
 255 bytes (85 pixels). `show_neopixels()` rejects anything larger with
-`ModuleError.INVALID` without touching the bus. See
+`MicroSDExpError.INVALID` without touching the bus. See
 `examples/neopixel_blit.py`.
 
 ### `bitbang_set_mode(pin)` / `bitbang_buffer(offset, data, length=None)` / `bitbang_execute(profile)` / `bitbang_clear()`
@@ -259,8 +279,8 @@ Frame limit: the module workspace is 256 bytes, so a frame is at most
 The engine underneath `show_neopixels`, for custom use. `bitbang_buffer()`
 splits long payloads into `config.BITBANG_MAX`-sized workspace writes
 (120 bytes: command + 3-byte header + payload must fit one transaction).
-Profiles: `protocol.MODULE_BITBANG_PROFILE_NEOPIXEL` (0x01) and
-`MODULE_BITBANG_PROFILE_SCRIPT` (0x02) — the script profile plays a token
+Profiles: `protocol.MICROSDEXP_BITBANG_PROFILE_NEOPIXEL` (0x01) and
+`MICROSDEXP_BITBANG_PROFILE_SCRIPT` (0x02) — the script profile plays a token
 program on the module (SET_HIGH, SET_LOW, DELAY_US, DELAY_MS, LOOP_GOTO) with
 interrupts masked. See `examples/bitbang_script.py`.
 
@@ -272,25 +292,25 @@ blink = bytes([0x01, 0x04, 200,   # SET_HIGH, DELAY_MS 200
                0x02, 0x04, 200,   # SET_LOW,  DELAY_MS 200
                0x05, 0x00, 5])    # LOOP_GOTO target 0, five passes
 
-module.bitbang_set_mode(protocol.MODULE_PIN_PA5)
-module.bitbang_buffer(0, blink)
-module.bitbang_execute(protocol.MODULE_BITBANG_PROFILE_SCRIPT)
+microSDexp.bitbang_set_mode(protocol.MICROSDEXP_PIN_PA5)
+microSDexp.bitbang_buffer(0, blink)
+microSDexp.bitbang_execute(protocol.MICROSDEXP_BITBANG_PROFILE_SCRIPT)
 time.sleep(2.1)                   # the module is playing it: keep the bus quiet
 ```
 
 ### `set_clock_time(...)` / `reboot()` / `format(mode)`
 
-Set the module clock, reboot the module, or format the card (destructive).
+Set the module clock, reboot the microSDexp, or format the card (destructive).
 
 ### `last_error` / `file_open`
 
 Check the last error code or whether a file is currently open.
 
 ```python
-if module.last_error != 0:
+if microSDexp.last_error != 0:
     # handle error
-if module.file_open:
-    module.close()
+if microSDexp.file_open:
+    microSDexp.close()
 ```
 
 ## 6. Examples

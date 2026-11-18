@@ -1,5 +1,10 @@
 # ESP32-S3 Super Mini (COM7/COM8) — CircuitPython performance sweep
 
+> **Measured on module firmware 18.7.6 with a FAT16/SD2 card.** Rate ceilings by
+> **FAT type and card type**, plus the current host comparison, are in
+> `docs/metrics.md`; the per-speed numbers below remain the CircuitPython 64 KB
+> reference.
+
 ## Hardware
 
 | | |

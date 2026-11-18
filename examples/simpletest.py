@@ -14,21 +14,21 @@ from i2c_microsd_module import I2CmicroSD
 
 # Device 1 — adjust SCL/SDA to your board.
 i2c = busio.I2C(board.GP1, board.GP0)
-module = I2CmicroSD(i2c, scl_hz=400000)
+microSDexp = I2CmicroSD(i2c, scl_hz=400000)
 
-if module.begin():
-    st = module.read_status()
-    print(f"module OK rev={st.rev} state={st.state} opDone={st.op_done}")
-    print(f"version: {module.version()!r}")
-    info = module.card_info()
+if microSDexp.begin():
+    st = microSDexp.read_status()
+    print(f"microSDexp OK rev={st.rev} state={st.state} opDone={st.op_done}")
+    print(f"version: {microSDexp.version()!r}")
+    info = microSDexp.card_info()
     if info is not None:
         print(
             f"card mounted={info.mounted} fat={info.fat_type} "
             f"sectors={info.sector_count} free_clusters={info.free_clusters}"
         )
-    print(f"tempK raw: {module.temperature_k()}")
+    print(f"tempK raw: {microSDexp.temperature_k()}")
 else:
-    print("module begin FAILED (check wiring / 0x6E)")
+    print("microSD begin FAILED (check wiring / 0x6E)")
 
 
 
