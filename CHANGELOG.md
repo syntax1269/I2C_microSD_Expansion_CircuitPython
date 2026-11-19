@@ -3,6 +3,17 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.7] - 2026-11-19
+
+### Added
+
+- **Non-blocking submit/poll API**: `begin_open_write`, `begin_open_read`,
+  `begin_close`, `begin_format`, `begin_query`, `poll_op`, `write_now`,
+  `read_now`, `committed_bytes`, plus the `AsyncOp` token and `ASYNC_*` result
+  constants. No sleeps; one STATUS read per poll; only one pending operation.
+  No feature flag needed; the blocking API is unchanged.
+- Example `nonblocking_write.py` and updated README/RTD documentation.
+
 ## [1.0.6] - 2026-11-19
 
 ### Changed

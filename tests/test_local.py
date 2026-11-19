@@ -38,6 +38,60 @@ def test_diagnostics():
     print("test_diagnostics PASS")
 
 
+def test_nonblocking_api():
+    from i2c_microsd_module import AsyncOp, ASYNC_BUSY, ASYNC_OK
+    b = make_microSDexp()
+    assert b.begin()
+    payload = bytes((i * 7 + 3) & 0xFF for i in range(512))
+
+    op = AsyncOp()
+    assert b.begin_open_write("NB.BIN", op)
+    for _ in range(2000):
+        if b.poll_op(op) != ASYNC_BUSY:
+            break
+    else:
+        raise AssertionError("open write never completed")
+
+    sent = 0
+    while sent < len(payload):
+        n = b.write_now(payload[sent:])
+        if n == 0:
+            continue
+        sent += n
+    target = b.committed_bytes()
+    for _ in range(2000):
+        if b.committed_bytes() >= target:
+            break
+    else:
+        raise AssertionError("commit never reached target")
+
+    op = AsyncOp()
+    assert b.begin_close(op)
+    for _ in range(2000):
+        if b.poll_op(op) != ASYNC_BUSY:
+            break
+    else:
+        raise AssertionError("close never completed")
+
+    op = AsyncOp()
+    assert b.begin_open_read("NB.BIN", op)
+    for _ in range(2000):
+        if b.poll_op(op) != ASYNC_BUSY:
+            break
+    else:
+        raise AssertionError("open read never completed")
+
+    got = bytearray()
+    for _ in range(4000):
+        chunk = b.read_now(len(payload) - len(got))
+        if chunk:
+            got.extend(chunk)
+        if len(got) >= len(payload):
+            break
+    assert bytes(got) == payload, f"non-blocking readback mismatch ({len(got)} bytes)"
+    print("test_nonblocking_api PASS")
+
+
 def test_begin():
     b = make_microSDexp()
     assert b.begin(), f"begin failed, last_error={b.last_error}"
@@ -223,6 +277,7 @@ if __name__ == "__main__":
     test_bitbang_workspace_bounds()
     test_sticky_error()
     test_diagnostics()
+    test_nonblocking_api()
     print("ALL PASS")
 
 

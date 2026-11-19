@@ -105,3 +105,15 @@ seconds; ``format()`` is destructive and can take minutes (per-wait cap 120 s).
 ``bitbang*()``/``showNeoPixels()``/``savePINMode()``/``diagnostics()`` only do a
 bounded number of I²C transactions.
 
+Non-blocking API
+----------------
+
+If your application cannot block, use the submit/poll API: ``begin_open_write``,
+``begin_open_read``, ``begin_close``, ``begin_format`` and ``begin_query`` submit
+a command without waiting; :meth:`~i2c_microsd_module.I2CmicroSD.poll_op` or
+:meth:`~qwiic_sd_expansion_py.QwiicSDExpansion.poll_op` performs one STATUS read
+and returns ``ASYNC_BUSY``, ``ASYNC_OK`` or a module error. ``write_now`` and
+``read_now`` move only what fits right now (zero/empty means "try again"), and
+``committed_bytes`` reports the commit counter. Only one operation may be
+pending at a time. No feature flag is needed; the blocking API is unchanged.
+

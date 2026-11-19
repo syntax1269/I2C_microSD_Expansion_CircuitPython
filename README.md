@@ -488,22 +488,62 @@ shows the configured bus clock.
 | Method | Typical wait | Worst case |
 |---|---|---|
 | `begin()` | ~1.5 s | 10 mount attempts × 150 ms + STATUS probes |
-| `readStatus()` | one I²C transaction | no loop |
-| `waitForOpComplete()` | 15 s | 120 s cap |
-| `waitForCommitted()` | 30 s | 120 s cap |
-| `openWrite()` / `openRead()` | one op wait | up to 6 × (close-flush barrier + op wait + 200 ms) — potentially minutes |
-| `openAppend()` | none | local state only |
+| `read_status()` | one I²C transaction | no loop |
+| `wait_for_op_complete()` | 15 s | 120 s cap |
+| `wait_for_committed()` | 30 s | 120 s cap |
+| `open_write()` / `open_read()` | one op wait | up to 6 × (close-flush barrier + op wait + 200 ms) — potentially minutes |
+| `open_append()` | none | local state only |
 | `write()` | ~0.8 s per 64 B block (flow poll) | 400 attempts × 2 ms per block; append adds one op wait per chunk |
 | `read()` | until bytes arrive | 30 s, up to 120 s cap |
 | `sync()` | until bytes commit | 30 s, up to 120 s cap |
 | `close()` | sync + one op wait | ~45 s typical, up to two capped waits |
 | `format()` | destructive, long | base 300 s but capped to 120 s per wait |
-| `mkdir/rmdir/remove/exists/isDirectory/fileSize/version/firmwareBanner/cardInfo/listDir` | one op wait | 15 s, up to 120 s cap |
-| `bitbang*()` / `showNeoPixels()` / `savePINMode()` | one I²C transaction | module-side execution is not awaited |
+| `mkdir/rmdir/remove/exists/is_directory/file_size/version/firmware_banner/card_info/list_dir` | one op wait | 15 s, up to 120 s cap |
+| `bitbang_*()` / `show_neopixels()` / `save_pin_mode()` | one I²C transaction | module-side execution is not awaited |
 | `diagnostics()` | a few STATUS reads | no wait loops |
 
 Feed any hardware watchdog around `format()` and the open/write/sync/close
-group. If you cannot afford to block, use the Arduino non-blocking API below.
+group. If you cannot afford to block, use the non-blocking API below (no feature flag needed).
+
+## Non-blocking API
+
+If your application cannot block, the submit/poll API performs no sleeps:
+
+```python
+from i2c_microsd_module import I2CmicroSD, AsyncOp, ASYNC_BUSY, ASYNC_OK
+
+i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)
+microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
+microSDexp.begin()
+
+op = AsyncOp()
+microSDexp.begin_open_write("ASYNC.TXT", op)
+while microSDexp.poll_op(op) == ASYNC_BUSY:
+    pass                      # do other work here
+
+sent = 0
+while sent < len(data):
+    sent += microSDexp.write_now(data[sent:])  # 0 = try again next pass
+
+target = microSDexp.committed_bytes()
+while microSDexp.committed_bytes() < target:
+    pass
+
+op = AsyncOp()
+microSDexp.begin_close(op)
+while microSDexp.poll_op(op) == ASYNC_BUSY:
+    pass
+```
+
+`begin_open_write`, `begin_open_read`, `begin_close`, `begin_format` and
+`begin_query` submit a command and return immediately. `poll_op()` performs one
+STATUS read (`ASYNC_BUSY`, `ASYNC_OK`, or a module error code). `write_now()`
+and `read_now()` move only what fits right now — zero/empty means "try again",
+not failure. `committed_bytes()` reports the commit counter. Only one async
+operation may be pending at a time.
+
+No compile-time flag is needed (unlike the Arduino port); the blocking methods
+remain available and unchanged. See `nonblocking_write.py`.
 
 ## 9. Documentation
 
