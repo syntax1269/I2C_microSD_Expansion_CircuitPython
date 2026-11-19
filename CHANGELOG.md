@@ -3,6 +3,15 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.3] - 2026-11-18
+
+### Fixed
+
+- **Consistent sensor error sentinel.** `temperature_k()` and `adc_pa5()` now
+  both return `0xFFFF` on any failure (bus error or short read), matching the
+  Arduino port. `adc_pa5()` previously returned `0` on bus failures, which is a
+  valid ADC reading.
+
 ## [1.0.2] - 2026-11-18
 
 ### Fixed

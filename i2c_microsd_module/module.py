@@ -515,19 +515,20 @@ class I2CmicroSD:
         return 0
 
     def temperature_k(self):
-        """Raw temperature word from 0x17 (unscaled; firmware defines units)."""
+        """Die temperature in whole kelvin (2-byte LE); 0xFFFF on error."""
         buf = bytearray(2)
         if self._write_then_read(bytes([protocol.MICROSDEXP_CMD_TEMP_READ]), 2, buf) < 2:
-            return 0
+            self._last_error = MicroSDExpError.INVALID
+            return 0xFFFF
         self._last_error = MicroSDExpError.OK
         return _le16(buf, 0)
 
     def adc_pa5(self):
-        """Raw ADC word from PA5 (0xFFFF = unavailable channel)."""
+        """Raw 12-bit ADC word from PA5; 0xFFFF on error/unavailable channel."""
         buf = bytearray(3)
         if self._write_then_read(bytes([protocol.MICROSDEXP_CMD_ADC_READ_PA5]), 3, buf) < 2:
             self._last_error = MicroSDExpError.INVALID
-            return 0
+            return 0xFFFF
         if buf[0] == 0xFF and buf[1] == 0xFF:
             self._last_error = MicroSDExpError.INVALID
             return 0xFFFF

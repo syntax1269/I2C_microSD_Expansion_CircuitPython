@@ -193,12 +193,14 @@ for e in entries:
 
 ### `version()` / `temperature_k()` / `adc_pa5()` / `card_info()`
 
-Read module status and card information.
+Read module status and card information. Both `temperature_k()` and
+`adc_pa5()` return `0xFFFF` on any failure (bus error, short read, or an
+unavailable ADC channel); check for it before using the value.
 
 ```python
 ver = microSDexp.version()           # version string, e.g. "18.8.19"
-temp = microSDexp.temperature_k()    # die temperature raw
-adc  = microSDexp.adc_pa5()          # PA5 ADC raw (0xFFFF = unavailable)
+temp = microSDexp.temperature_k()    # whole kelvin; 0xFFFF on error
+adc  = microSDexp.adc_pa5()          # raw ADC; 0xFFFF on error/unavailable
 
 info = microSDexp.card_info()        # mounted, FAT type, sectors, free clusters
 ```
