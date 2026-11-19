@@ -34,7 +34,7 @@ from .module import (
 from . import protocol
 from . import config
 
-__version__ = "1.0.3"
+__version__ = "1.0.4"
 __repo__ = "https://github.com/I2C-SD-module/i2c_microsd_module_CircuitPython"
 
 __all__ = [

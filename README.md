@@ -304,7 +304,7 @@ time.sleep(2.1)                   # the module is playing it: keep the bus quiet
 
 Set the module clock, reboot the microSDexp, or format the card (destructive).
 
-### `last_error` / `file_open`
+### `last_error` / `sticky_error` / `clear_error()` / `file_open`
 
 Check the last error code or whether a file is currently open.
 
@@ -313,7 +313,15 @@ if microSDexp.last_error != 0:
     # handle error
 if microSDexp.file_open:
     microSDexp.close()
+if microSDexp.sticky_error != 0: ...   # fault since clear_error()
+microSDexp.clear_error()              # start a fresh error window
 ```
+
+`last_error` is the result of the *most recent* call and may be overwritten by
+internal calls (for example, a `list_dir()` drain). Use `sticky_error` for the
+first failure since `clear_error()` when you need an error that internal traffic
+cannot hide. `version()` returns `""` with `INVALID` when the banner cannot be
+parsed in the available data.
 
 ## 6. Examples
 

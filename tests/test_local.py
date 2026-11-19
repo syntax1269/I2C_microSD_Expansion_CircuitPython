@@ -184,6 +184,21 @@ def test_bitbang_workspace_bounds():
     print("test_bitbang_workspace_bounds PASS")
 
 
+def test_sticky_error():
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    assert b.sticky_error == MicroSDExpError.OK
+    assert not b.bitbang_set_mode(7)          # INVALID, no bus traffic
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.version()                        # a later, successful call
+    assert b.last_error == MicroSDExpError.OK
+    assert b.sticky_error == MicroSDExpError.INVALID
+    b.clear_error()
+    assert b.sticky_error == MicroSDExpError.OK
+    assert b.last_error == MicroSDExpError.OK
+    print("test_sticky_error PASS")
+
+
 if __name__ == "__main__":
     test_begin()
     test_roundtrip_64k()
@@ -193,6 +208,7 @@ if __name__ == "__main__":
     test_timeout_scaling()
     test_read_eof()
     test_bitbang_workspace_bounds()
+    test_sticky_error()
     print("ALL PASS")
 
 

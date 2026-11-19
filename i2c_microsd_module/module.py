@@ -40,6 +40,24 @@ class MicroSDExpError:
     TIMEOUT = 8
 
 
+class _ErrorSlot:
+    """Error attribute: last result plus first failure since clear_error().
+
+    Internal library calls may overwrite ``last_error``; a real fault stays
+    visible in ``sticky_error`` until the caller explicitly clears it.
+    """
+
+    def __get__(self, obj, objtype=None):
+        if obj is None:
+            return self
+        return obj.__dict__.get("_last_error_value", MicroSDExpError.OK)
+
+    def __set__(self, obj, value):
+        obj.__dict__["_last_error_value"] = value
+        if value != MicroSDExpError.OK:
+            obj.__dict__["_sticky_error"] = value
+
+
 class StatusFrame:
     """12-byte STATUS frame: rev, state, opDone, error, rxFree, txAvail, result."""
 
@@ -141,6 +159,9 @@ def _le32(b, off):
 class I2CmicroSD:
     """Host for the I²C microSD Expansion module (one open file at a time)."""
 
+    # last_error is a descriptor so internal calls cannot erase a real fault.
+    _last_error = _ErrorSlot()
+
     def __init__(self, i2c_device, scl_hz=400000, poll_ms=10, flow_poll_ms=2, address=config.DEFAULT_ADDRESS):
         """
         :param i2c_device: ``busio.I2C`` bus (wrapped automatically) or an
@@ -204,6 +225,16 @@ class I2CmicroSD:
     @property
     def last_error(self):
         return self._last_error
+
+    @property
+    def sticky_error(self):
+        """First error since clear_error(); OK if no failure was recorded."""
+        return self.__dict__.get("_sticky_error", MicroSDExpError.OK)
+
+    def clear_error(self):
+        """Reset both last_error and sticky_error to OK."""
+        self._last_error = MicroSDExpError.OK
+        self.__dict__["_sticky_error"] = MicroSDExpError.OK
 
     @property
     def file_open(self):
@@ -502,6 +533,8 @@ class I2CmicroSD:
             parts = token.split(".")
             if len(parts) >= 2 and all(part.isdigit() for part in parts):
                 return token
+        # No dotted token: banner truncated by the buffer or malformed.
+        self._last_error = MicroSDExpError.INVALID
         return ""
 
     def firmware_clock_hz(self):

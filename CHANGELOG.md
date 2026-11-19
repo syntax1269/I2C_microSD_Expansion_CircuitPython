@@ -3,6 +3,16 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.4] - 2026-11-19
+
+### Added
+
+- **Sticky error API.** `sticky_error` reports the first failure since
+  `clear_error()`; `last_error` keeps its per-call semantics. Internal calls can
+  no longer hide a real fault from a caller that checks the sticky value.
+- **Version parse signal.** `version()` now sets `INVALID` when no dotted token
+  can be parsed from the answered banner.
+
 ## [1.0.3] - 2026-11-18
 
 ### Fixed
