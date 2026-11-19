@@ -505,6 +505,23 @@ shows the configured bus clock.
 Feed any hardware watchdog around `format()` and the open/write/sync/close
 group. If you cannot afford to block, use the non-blocking API below (no feature flag needed).
 
+## Checked queries (return semantics)
+
+`exists()` / `file_size()` / `is_directory()` return a value even when the I²C
+command fails, so `False` / `0` can mean either "no such file" or "communication
+error". Use the checked variants when that distinction matters — they return
+`(ok, value)`:
+
+```python
+ok, present = microSDexp.exists_checked("A.TXT")
+ok, size = microSDexp.file_size_checked("A.TXT")
+ok, isdir = microSDexp.is_directory_checked("DIR")
+```
+
+`ok` is `False` on I²C/card/path error; inspect `last_error` then. `last_ok` is
+a shorthand for `last_error == MicroSDExpError.OK`. The original methods are
+unchanged and remain convenient when a failed query can simply mean "no".
+
 ## Non-blocking API
 
 If your application cannot block, the submit/poll API performs no sleeps:

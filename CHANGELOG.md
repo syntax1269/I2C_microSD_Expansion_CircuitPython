@@ -3,6 +3,15 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.8] - 2026-11-19
+
+### Added
+
+- **Checked query variants**: `exists_checked`, `file_size_checked` and
+  `is_directory_checked` return `(ok, value)` so "not found" is distinct from
+  a failed I²C transaction. Added `last_ok` shorthand. Original methods
+  unchanged.
+
 ## [1.0.7] - 2026-11-19
 
 ### Added

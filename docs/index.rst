@@ -117,3 +117,11 @@ and returns ``ASYNC_BUSY``, ``ASYNC_OK`` or a module error. ``write_now`` and
 ``committed_bytes`` reports the commit counter. Only one operation may be
 pending at a time. No feature flag is needed; the blocking API is unchanged.
 
+Checked queries
+---------------
+
+The ``*_checked`` query variants (``exists_checked``, ``file_size_checked``,
+``is_directory_checked``) return ``(ok, value)``, so "not found" is distinct
+from a failed I²C transaction. ``last_ok`` is shorthand for checking
+``last_error``. The original methods are unchanged.
+

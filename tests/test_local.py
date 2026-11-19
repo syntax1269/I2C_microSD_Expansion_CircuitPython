@@ -92,6 +92,24 @@ def test_nonblocking_api():
     print("test_nonblocking_api PASS")
 
 
+def test_checked_queries():
+    b = make_microSDexp()
+    assert b.begin()
+    f = b.open("CHECK.BIN", "w")
+    assert f is not None
+    assert f.write(b"12345678") == 8
+    assert f.close()
+
+    ok, present = b.exists_checked("CHECK.BIN")
+    assert ok is True and present is True, (ok, present)
+    ok, size = b.file_size_checked("CHECK.BIN")
+    assert ok is True and size == 8, (ok, size)
+    ok, isdir = b.is_directory_checked("CHECK.BIN")
+    assert ok is True and isdir is False, (ok, isdir)
+    assert b.last_ok is True
+    print("test_checked_queries PASS")
+
+
 def test_begin():
     b = make_microSDexp()
     assert b.begin(), f"begin failed, last_error={b.last_error}"
@@ -278,6 +296,7 @@ if __name__ == "__main__":
     test_sticky_error()
     test_diagnostics()
     test_nonblocking_api()
+    test_checked_queries()
     print("ALL PASS")
 
 
