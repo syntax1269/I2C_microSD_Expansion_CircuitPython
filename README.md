@@ -473,6 +473,38 @@ Full method, artifact names and JSON field map: `docs/metrics.md`.
 | 7 `OVERFLOW` | module buffers full |
 | 8 `TIMEOUT` | Operation timed out |
 
+## Blocking behavior (important)
+
+Most high-level methods are **synchronous**: they poll the module's STATUS
+frame in a `delay()` loop until the operation completes or a timeout expires.
+They do not sleep the whole time (the I²C bus stays responsive at the protocol
+level), but your sketch/application **is blocked** for the duration. Plan for
+this with watchdogs, real-time loops, cooperative schedulers and ESP32 tasks.
+
+Timeouts scale up on slow buses (`base × 100000 / I2C_Hz`, floor `base`, 2× below
+50 kHz) and are **capped at 120 s** by the host. The ESP32 gateway's `cardinfo`
+shows the configured bus clock.
+
+| Method | Typical wait | Worst case |
+|---|---|---|
+| `begin()` | ~1.5 s | 10 mount attempts × 150 ms + STATUS probes |
+| `readStatus()` | one I²C transaction | no loop |
+| `waitForOpComplete()` | 15 s | 120 s cap |
+| `waitForCommitted()` | 30 s | 120 s cap |
+| `openWrite()` / `openRead()` | one op wait | up to 6 × (close-flush barrier + op wait + 200 ms) — potentially minutes |
+| `openAppend()` | none | local state only |
+| `write()` | ~0.8 s per 64 B block (flow poll) | 400 attempts × 2 ms per block; append adds one op wait per chunk |
+| `read()` | until bytes arrive | 30 s, up to 120 s cap |
+| `sync()` | until bytes commit | 30 s, up to 120 s cap |
+| `close()` | sync + one op wait | ~45 s typical, up to two capped waits |
+| `format()` | destructive, long | base 300 s but capped to 120 s per wait |
+| `mkdir/rmdir/remove/exists/isDirectory/fileSize/version/firmwareBanner/cardInfo/listDir` | one op wait | 15 s, up to 120 s cap |
+| `bitbang*()` / `showNeoPixels()` / `savePINMode()` | one I²C transaction | module-side execution is not awaited |
+| `diagnostics()` | a few STATUS reads | no wait loops |
+
+Feed any hardware watchdog around `format()` and the open/write/sync/close
+group. If you cannot afford to block, use the Arduino non-blocking API below.
+
 ## 9. Documentation
 
 Full API documentation is published at https://i2c-microsd-expansion-circuitpython.readthedocs.io/ and can be built locally with Sphinx from docs/.

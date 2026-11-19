@@ -3,6 +3,14 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.6] - 2026-11-19
+
+### Changed
+
+- Documented blocking behavior and worst-case timeouts for every high-level
+  method in README and RTD docs. The Python ports remain synchronous; use a
+  worker thread/task if your application cannot block.
+
 ## [1.0.5] - 2026-11-19
 
 ### Added

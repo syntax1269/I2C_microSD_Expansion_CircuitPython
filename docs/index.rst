@@ -88,3 +88,20 @@ Indices and tables
 * :ref:`genindex`
 * :ref:`modindex`
 * :ref:`search`
+
+Blocking behavior
+-----------------
+
+Most high-level methods are **synchronous**: they poll the module's STATUS
+frame with a short ``delay()`` until the operation completes or a timeout
+expires. The I²C bus stays protocol-responsive, but your sketch/application is
+blocked for the duration — plan for watchdogs, real-time loops, cooperative
+schedulers and ESP32 tasks.
+
+Timeouts scale up on slow buses and are capped at 120 s by the host.
+``begin()`` takes ~1.5 s; ``openWrite()``/``openRead()`` may retry up to six
+times; ``write()``/``read()``/``sync()``/``close()`` can each wait tens of
+seconds; ``format()`` is destructive and can take minutes (per-wait cap 120 s).
+``bitbang*()``/``showNeoPixels()``/``savePINMode()``/``diagnostics()`` only do a
+bounded number of I²C transactions.
+
