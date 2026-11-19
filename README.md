@@ -447,6 +447,12 @@ Full method, artifact names and JSON field map: `docs/metrics.md`.
 | 7 `OVERFLOW` | module buffers full |
 | 8 `TIMEOUT` | Operation timed out |
 
+## 9. Documentation
+
+Full API documentation is published at https://i2c-microsd-expansion-circuitpython.readthedocs.io/ and can be built locally with Sphinx from docs/.
+
+---
+
 ## 9. License
 
 MIT. Not affiliated with the SD Association.
