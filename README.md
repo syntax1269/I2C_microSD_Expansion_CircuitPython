@@ -67,6 +67,13 @@ what the module is running.
    lacks `lib/adafruit_bus_device/`, add it from the official bundle.
 3. Save your sketch as `code.py` (or `*.py`).
 
+On a Linux/RPi host with Blinka, install the same library from PyPI:
+
+```sh
+pip install i2c-microsd-expansion-circuitpython
+```
+
+
 **Bundle** (for library authors / a single zip):
 
 ```sh
