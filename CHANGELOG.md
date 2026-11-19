@@ -3,6 +3,17 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.5] - 2026-11-19
+
+### Added
+
+- **`diagnostics()`** returns a one-page health report (module, firmware and
+  protocol version, card/filesystem, capacity and free space, I²C address and
+  configured clock, communication verdict) for customer troubleshooting. Safe
+  before `begin()` (`n/a` for unreadable fields) and leaves `last_error`
+  unchanged. Uses the module's real `free_clusters` value.
+- `examples/diagnostics.py` and an API entry for the new method.
+
 ## [1.0.4] - 2026-11-19
 
 ### Added

@@ -356,7 +356,7 @@ class MockI2CDevice:
             data = bytes(
                 [
                     1,  # mounted
-                    3,  # fat32
+                    32,  # FAT32
                     2,  # sdhc
                     0,
                 ]

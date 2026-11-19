@@ -25,6 +25,19 @@ def make_microSDexp():
     return I2CmicroSD(MockI2CDevice(), scl_hz=400000)
 
 
+def test_diagnostics():
+    b = make_microSDexp()
+    assert b.begin()
+    report = b.diagnostics()
+    for key in ("I2C microSD Expansion", "Module detected:   yes",
+                "Firmware version:", "Protocol version:  2",
+                "SD card detected:  yes", "Filesystem:",
+                "Capacity:", "Free space:", "I2C address:       0x6E",
+                "I2C speed:", "Communication:     OK"):
+        assert key in report, f"missing {key!r}\n{report}"
+    print("test_diagnostics PASS")
+
+
 def test_begin():
     b = make_microSDexp()
     assert b.begin(), f"begin failed, last_error={b.last_error}"
@@ -209,6 +222,7 @@ if __name__ == "__main__":
     test_read_eof()
     test_bitbang_workspace_bounds()
     test_sticky_error()
+    test_diagnostics()
     print("ALL PASS")
 
 

@@ -330,6 +330,32 @@ first failure since `clear_error()` when you need an error that internal traffic
 cannot hide. `version()` returns `""` with `INVALID` when the banner cannot be
 parsed in the available data.
 
+### `diagnostics()`
+
+Returns a one-page health report (module, firmware/protocol version, card,
+filesystem, capacity and free space, I²C address/clock, communication verdict)
+for troubleshooting. Safe before `begin()` (`n/a` for unreadable fields); does
+not change `last_error`.
+
+```python
+print(microSDexp.diagnostics())
+```
+
+```text
+I2C microSD Expansion
+---------------------
+Module detected:   yes
+Firmware version:  18.8.23
+Protocol version:  2
+SD card detected:  yes
+Filesystem:        FAT32
+Capacity:          3810.0 MiB / 3.72 GiB
+Free space:        3801.9 MiB / 3.71 GiB
+I2C address:       0x6E
+I2C speed:         400 kHz (configured)
+Communication:     OK
+```
+
 ## 6. Examples
 
 | Example | What it demonstrates |

@@ -43,6 +43,17 @@ Copy ``lib/i2c_microsd_module/`` from the CircuitPython library bundle onto the
 
     pip install i2c-microsd-expansion-circuitpython
 
+Diagnostics
+-----------
+
+:meth:`~i2c_microsd_module.I2CmicroSD.diagnostics` returns a one-page health
+report for troubleshooting. It is safe before ``begin()`` (unreadable fields
+show as ``n/a``) and does not change ``last_error``.
+
+.. code-block:: python
+
+   print(microSDexp.diagnostics())
+
 .. toctree::
     :caption: API Reference
     :maxdepth: 3
