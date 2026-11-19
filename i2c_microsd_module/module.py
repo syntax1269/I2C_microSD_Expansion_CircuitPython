@@ -608,14 +608,21 @@ class I2CmicroSD:
 
         Long payloads are split into ``config.BITBANG_MAX``-sized writes:
         the 3-byte header and the payload must travel in one transaction.
-        Bytes addressed past the workspace end are dropped by the module.
+        A request that leaves the 256 B workspace is rejected locally with
+        ``MicroSDExpError.INVALID`` instead of relying on the module to drop
+        the extra bytes.
         """
         if not data:
             self._last_error = MicroSDExpError.INVALID
             return False
         buf = bytes(data)
         count = len(buf) if length is None else min(int(length), len(buf))
-        if count <= 0 or (offset + count) > 0xFFFF:
+        if (
+            count <= 0
+            or offset < 0
+            or offset >= protocol.BITBANG_WORKSPACE_SIZE
+            or (offset + count) > protocol.BITBANG_WORKSPACE_SIZE
+        ):
             self._last_error = MicroSDExpError.INVALID
             return False
         sent = 0

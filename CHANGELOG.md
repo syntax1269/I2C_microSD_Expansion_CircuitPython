@@ -3,6 +3,17 @@
 All notable changes to the CircuitPython host library for the I²C microSD Expansion. Follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.2] - 2026-11-18
+
+### Fixed
+
+- **`bitbang_buffer()` workspace bounds.** The old guard rejected only
+  `offset + count > 0xFFFF`, so writes between 256 and 65535 were sent to the
+  module and silently dropped or NACKed instead of failing at the host. It now
+  rejects any range outside the 256-byte workspace
+  (`protocol.BITBANG_WORKSPACE_SIZE`), including negative offsets, with
+  `MicroSDExpError.INVALID`.
+
 ## [1.0.1] - 2026-11-18
 
 ### Changed

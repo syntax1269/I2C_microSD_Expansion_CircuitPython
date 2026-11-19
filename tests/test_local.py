@@ -169,6 +169,21 @@ def test_read_eof():
     print("test_read_eof PASS")
 
 
+
+def test_bitbang_workspace_bounds():
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    # The whole 256 B workspace is addressable.
+    assert b.bitbang_buffer(0, bytes(protocol.BITBANG_WORKSPACE_SIZE))
+    before = b._device._bb_len
+    # Anything leaving it must fail locally, with no bus traffic.
+    for offset, count in ((200, 100), (256, 1), (0xFFFF, 1), (-1, 1)):
+        assert not b.bitbang_buffer(offset, bytes(count))
+        assert b.last_error == MicroSDExpError.INVALID
+        assert b._device._bb_len == before
+    print("test_bitbang_workspace_bounds PASS")
+
+
 if __name__ == "__main__":
     test_begin()
     test_roundtrip_64k()
@@ -177,6 +192,7 @@ if __name__ == "__main__":
     test_save_pin_mode_on_command_only()
     test_timeout_scaling()
     test_read_eof()
+    test_bitbang_workspace_bounds()
     print("ALL PASS")
 
 
