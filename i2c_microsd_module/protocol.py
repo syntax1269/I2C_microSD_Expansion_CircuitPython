@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
-"""protocol — wire constants for I²C microSD Expansion rev 2 (fw >= 18.7.6).
+"""protocol — wire constants for I²C microSD Expansion rev 2.
 
 Byte-for-byte mirror of ``protocol.h`` in the Arduino library.
 """
@@ -14,12 +14,12 @@ MICROSDEXP_CMD_APPEND_FILE = 0x04  # write: payload + STOP -> append, write, clo
 MICROSDEXP_CMD_FILE_SIZE = 0x05  # STOP -> size (4 B LE) in STATUS.result
 MICROSDEXP_CMD_FILE_EXISTS = 0x06  # STOP -> 1=exists, 0=not found in STATUS.result
 MICROSDEXP_CMD_IS_DIRECTORY = 0x07  # STOP -> 1=directory, 0=not in STATUS.result
-MICROSDEXP_CMD_LIST_DIR = 0x08  # STOP -> TX-stream entries: 'F'/'D' + NUL basename + 4 B size LE, 0xFF term (v18.7.6)
+MICROSDEXP_CMD_LIST_DIR = 0x08  # STOP -> TX-stream entries: 'F'/'D' + NUL basename + 4 B size LE, 0xFF term
 MICROSDEXP_CMD_MAKE_DIR = 0x09  # STOP -> create directory at Filename
 MICROSDEXP_CMD_REMOVE_DIR = 0x0A  # STOP -> remove empty directory
 MICROSDEXP_CMD_REMOVE_FILE = 0x0B  # STOP -> delete file at Filename
 MICROSDEXP_CMD_CLOCK_SET = 0x0E  # write: 6 B [Y,M,D,h,m,s]; STOP applies
-MICROSDEXP_CMD_VERSION = 0x0F  # read: NUL-free version string ("18.7.6")
+MICROSDEXP_CMD_VERSION = 0x0F  # read: NUL-free version string
 
 # ---- Pin / extension commands ----
 MICROSDEXP_CMD_PA5_SET_MODE = 0x10
@@ -34,6 +34,14 @@ MICROSDEXP_CMD_ADC_READ_PA5 = 0x18  # read: 12-bit ADC (PA5)
 MICROSDEXP_CMD_ADC_READ_PB3 = 0x19
 MICROSDEXP_CMD_SAVEEEPROM = 0x1A  # STOP -> persist pin modes + I2C addr to EEPROM (explicit only)
 MICROSDEXP_CMD_PIN_STATE_READ = 0x1C
+# Extra user pins
+MICROSDEXP_CMD_PA0_SET_MODE = 0x32
+MICROSDEXP_CMD_PA0_CONTROL = 0x33
+MICROSDEXP_CMD_ADC_READ_PA4 = 0x34
+MICROSDEXP_CMD_PA1_SET_MODE = 0x35
+MICROSDEXP_CMD_PA1_CONTROL = 0x36
+MICROSDEXP_CMD_PA4_SET_MODE = 0x37
+MICROSDEXP_CMD_PA4_CONTROL = 0x38
 
 # ---- Async protocol (rev 2) ----
 MICROSDEXP_CMD_STATUS = 0x20  # read: 12-byte status frame
@@ -52,11 +60,16 @@ MICROSDEXP_CMD_BITBANG_BUFFER = 0x2C
 MICROSDEXP_CMD_BITBANG_EXECUTE = 0x2D
 MICROSDEXP_CMD_BITBANG_CLEAR = 0x2E
 MICROSDEXP_CMD_REBOOT = 0x2F  # write: reboot module (WDT reset from loop)
+MICROSDEXP_CMD_CARD_PRESENT = 0x39  # read: 1 byte, 1 = card inserted
 
 # ---- Module expansion pin IDs (bit-bang and pin control) ----
+MICROSDEXP_PIN_PA0 = 0
+MICROSDEXP_PIN_PA1 = 1
+MICROSDEXP_PIN_PA4 = 4
 MICROSDEXP_PIN_PA5 = 5
 MICROSDEXP_PIN_PB2 = 2
 MICROSDEXP_PIN_PB3 = 3
+MICROSDEXP_PIN_PF7 = 7  # reserved
 
 # ---- Bit-bang engine profiles ----
 MICROSDEXP_BITBANG_PROFILE_NEOPIXEL = 0x01

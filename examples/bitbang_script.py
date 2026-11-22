@@ -11,7 +11,7 @@ I2C latency would blur.
 Wiring: whatever the pin should drive -- an LED with a series resistor to
 GND, a scope probe, a small piezo, or a NeoPixel data line.
 
-Script tokens (bridge firmware v18.5.2 and up):
+Script tokens:
   0x01              SET_HIGH
   0x02              SET_LOW
   0x03  usL usH     DELAY_US     1..65535 us, counted in CPU cycles

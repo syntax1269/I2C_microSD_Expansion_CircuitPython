@@ -4,10 +4,8 @@
 """i2c_microsd_module — host library for the I²C microSD Expansion.
 
 CircuitPython port of the I²C microSD Expansion Arduino host library
-(Arduino ``Wire`` library). Requires module firmware >= 18.7.6
-(protocol rev 2) for the file API; the pin/bit-bang API needs >= 18.5.2,
-and buffered-frame-only NeoPixel output (a cleared workspace goes dark)
-needs >= 18.8.0.
+(Arduino ``Wire`` library). Uses protocol revision 2 for the file API,
+pin control, the bit-bang engine and buffered-frame NeoPixel output.
 
 The sketch owns the I2C bus (like ``Wire.begin()`` on Arduino)::
 
@@ -38,8 +36,8 @@ from .module import (
 from . import protocol
 from . import config
 
-__version__ = "1.0.8"
-__repo__ = "https://github.com/I2C-SD-module/i2c_microsd_module_CircuitPython"
+__version__ = "1.0.9"
+__repo__ = "https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython"
 
 __all__ = [
     "MicroSDExpError",

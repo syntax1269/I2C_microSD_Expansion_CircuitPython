@@ -40,7 +40,7 @@ class MockI2CDevice:
         self._state = protocol.MICROSDEXP_ST_IDLE
         self._pending_result = 0
         self._committed = 0
-        self._version = b"18.7.6"
+        self._version = b"1.2.3"
         self._short_read = 0  # bytes to truncate the next read by (0=off)
         self._pa5_mode = 0
         self._pb2_mode = 0
@@ -136,10 +136,30 @@ class MockI2CDevice:
                 raise OSError(3, "NACK mode")
             self._pb3_mode = data[0] if data else 0
             return
-        if cmd in (protocol.MICROSDEXP_CMD_PA5_CONTROL, protocol.MICROSDEXP_CMD_PB2_CONTROL, protocol.MICROSDEXP_CMD_PB3_CONTROL):
+        if cmd == protocol.MICROSDEXP_CMD_PA0_SET_MODE:
+            if data and (data[0] > 3 or data[0] == 1):
+                raise OSError(3, "NACK mode (PA0 digital only)")
+            self._pa0_mode = data[0] if data else 0
+            return
+        if cmd == protocol.MICROSDEXP_CMD_PA1_SET_MODE:
+            if data and data[0] > 3:
+                raise OSError(3, "NACK mode")
+            self._pa1_mode = data[0] if data else 0
+            return
+        if cmd == protocol.MICROSDEXP_CMD_PA4_SET_MODE:
+            if data and data[0] > 4:
+                raise OSError(3, "NACK mode")
+            self._pa4_mode = data[0] if data else 0
+            return
+        if cmd in (protocol.MICROSDEXP_CMD_PA5_CONTROL, protocol.MICROSDEXP_CMD_PB2_CONTROL,
+                   protocol.MICROSDEXP_CMD_PB3_CONTROL, protocol.MICROSDEXP_CMD_PA0_CONTROL,
+                   protocol.MICROSDEXP_CMD_PA1_CONTROL, protocol.MICROSDEXP_CMD_PA4_CONTROL):
             mode = {protocol.MICROSDEXP_CMD_PA5_CONTROL: getattr(self, "_pa5_mode", 0),
                     protocol.MICROSDEXP_CMD_PB2_CONTROL: getattr(self, "_pb2_mode", 0),
-                    protocol.MICROSDEXP_CMD_PB3_CONTROL: getattr(self, "_pb3_mode", 0)}[cmd]
+                    protocol.MICROSDEXP_CMD_PB3_CONTROL: getattr(self, "_pb3_mode", 0),
+                    protocol.MICROSDEXP_CMD_PA0_CONTROL: getattr(self, "_pa0_mode", 0),
+                    protocol.MICROSDEXP_CMD_PA1_CONTROL: getattr(self, "_pa1_mode", 0),
+                    protocol.MICROSDEXP_CMD_PA4_CONTROL: getattr(self, "_pa4_mode", 0)}[cmd]
             if mode >= 2:
                 raise OSError(3, "NACK control in input mode")
             return
@@ -340,14 +360,18 @@ class MockI2CDevice:
             data = self._version
         elif cmd == protocol.MICROSDEXP_CMD_TEMP_READ:
             data = bytes([0x10, 0x01])  # 0x0110 = 272 raw
+        elif cmd == protocol.MICROSDEXP_CMD_ADC_READ_PA4:
+            data = bytes([0x78, 0x56, 0x00])  # deterministic 0x5678
         elif cmd == protocol.MICROSDEXP_CMD_ADC_READ_PA5:
             data = bytes([0x34, 0x12, 0x00])
         elif cmd == protocol.MICROSDEXP_CMD_ADC_READ_PB3:
             data = b"\xff"
+        elif cmd == protocol.MICROSDEXP_CMD_CARD_PRESENT:
+            data = b"\x00" if not getattr(self, "_card_present", True) else b"\x01"
         elif cmd == protocol.MICROSDEXP_CMD_PIN_STATE_READ:
             data = b"\x00"
         elif cmd == protocol.MICROSDEXP_CMD_DIAG:
-            data = bytes(16)  # shipping zeros accepted by harness
+            data = bytes(16)  # shipping zeros are accepted
         elif cmd == protocol.MICROSDEXP_CMD_DIAG2:
             data = bytes(16)
         elif cmd == protocol.MICROSDEXP_CMD_SD_DIAG:
@@ -356,7 +380,7 @@ class MockI2CDevice:
             data = bytes(
                 [
                     1,  # mounted
-                    32,  # FAT32
+                    3,  # fat32
                     2,  # sdhc
                     0,
                 ]

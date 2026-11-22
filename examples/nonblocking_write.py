@@ -4,9 +4,12 @@
 
 import time
 
+import board
+import busio
+
 from i2c_microsd_module import I2CmicroSD, AsyncOp, ASYNC_BUSY, ASYNC_OK
 
-i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)
+i2c = busio.I2C(board.GP1, board.GP0, frequency=400000)  # adjust for your board
 microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
 if not microSDexp.begin():
     raise SystemExit("module not found")

@@ -1,323 +1,232 @@
-# I²C microSD Expansion — CircuitPython Host Library
+# I²C microSD Expansion — CircuitPython Library
 
-**SD-card storage for any CircuitPython board over just 2 wires (I²C).**
+**Add FAT file storage to any CircuitPython board with just two wires.**
 
-The I²C microSD Expansion module gives your CircuitPython board full FAT file
-storage on a micro-SD card — create, append, list, and stream files — without
-running a FAT stack, SPI driver, or level shifter on your host. The module
-owns the card; your code speaks plain I²C.
+The [I²C microSD Expansion](https://github.com/syntax1269/I2C-microSD-Expansion) module owns
+the SD card and the FAT filesystem. Your CircuitPython code talks to it over I²C:
+open a file, write bytes, read them back, list directories — with no FAT stack, SD
+driver, or level shifter in your code. The module also exposes three expansion
+pins and a bit-bang engine that can drive WS2812B strips or run timed pin scripts
+on its own.
 
-The same board exposes three spare expansion pins (PA5, PB2, PB3) for digital
-output and one ADC input, plus a module-side bit-bang engine that drives a
-WS2812B strip or plays a timed token script with no host involvement at all.
+This is the **CircuitPython port**. The same API and the same `microSDexp`
+instance name are available in the
+[Arduino](https://github.com/syntax1269/I2C-microSD-Expansion)
+and [Qwiic Python](https://github.com/syntax1269/I2C_microSD_Expansion_Qwiic_Py)
+ports.
 
-## 1. What it does
+---
 
-| You want… | Without the module | With the module |
+## Why use this module?
+
+| Task | Without the module | With the module |
 |---|---|---|
-| Write a file | FAT library + SPI + 4+ pins + shifter | `microSDexp.open("log.csv", "a") → write() → close()` |
-| Read a file | Same, plus RAM for buffers | `microSDexp.open("data.bin", "r") → read()` |
-| List a directory | FAT directory parsing | `microSDexp.list_dir("/")` returns entries |
-| Check card info | Mount volume, read CSD | `microSDexp.card_info()` returns capacity + FAT type |
-| Long filenames | LFN support adds code size | Works out of the box (259 char paths) |
-| Drive a WS2812B strip | LED library + PIO/RMT + extra pins | `microSDexp.show_neopixels(pin, grb, count)` |
-| Toggle or pulse a spare pin | One more GPIO + a timer | `microSDexp.set_pin_mode(pin, 0)` / `write_pin(pin, v)` |
+| Write a log | FAT library + SPI + 4+ pins + shifter | `microSDexp.open("log.csv", "a")` → `write()` → `close()` |
+| Read a file | Same, plus RAM for buffers | `microSDexp.open("data.bin", "r")` → `read()` |
+| List a directory | FAT directory parsing | `microSDexp.list_dir("/")` |
+| Check card health | Mount volume, parse CSD | `microSDexp.card_info()` |
+| Long filenames | LFN code size | Works out of the box (259-char paths) |
+| WS2812B strip | LED library + PIO/RMT + pins | `microSDexp.show_neopixels(pin, grb, count)` |
 
-One file is open at a time (by design). `close()` waits until the data is
-actually committed to the card — no surprises on power-off.
+One file can be open at a time. `close()` and `sync()` return only after the
+bytes are committed to the card.
 
-## 2. Quick start
+---
 
-```python
-import board, busio
-from i2c_microsd_module import I2CmicroSD
+## Requirements
 
-# ESP32-S3 Super Mini: IO1=SCL, IO2=SDA (RP2040: GP1/GP0)
-i2c = busio.I2C(board.IO1, board.IO2, frequency=400000)
-microSDexp = I2CmicroSD(i2c, scl_hz=400000)
+- A CircuitPython board with an I²C bus (`busio.I2C`).
+- An I²C microSD Expansion module with a FAT16/FAT32-formatted microSD card.
+- `microSDexp.version()` at startup confirms the module is answering.
 
-if not microSDexp.begin():
-    raise SystemExit("microSD expansion not found")
+---
 
-# Write a file
-f = microSDexp.open("HELLO.TXT", "w")
-f.write(b"HELLO-WORLD")
-f.close()
+## Install
 
-# Read it back
-r = microSDexp.open("HELLO.TXT", "r")
-print(r.read(32))  # b'HELLO-WORLD'
-r.close()
-```
+1. Copy the `i2c_microsd_module/` folder into `lib/` on your `CIRCUITPY` drive.
+2. `adafruit_bus_device` ships with CircuitPython 6.3 and newer. If your board
+   lacks `lib/adafruit_bus_device/`, add it from the official CircuitPython
+   library bundle.
+3. Save your program as `code.py` (or any `*.py`) on `CIRCUITPY`.
 
-The module answers at I²C address `0x6E` by default. Use
-`I2CmicroSD(i2c, address=..., scl_hz=...)` to set a different address or
-clock (100 kHz / 400 kHz / 1 MHz).
-
-**Module firmware:** the file API needs v18.5.x or newer; the pin and
-bit-bang API (`set_pin_mode`, `write_pin`, `bitbang_*`, `show_neopixels`)
-needs **v18.5.2**, and sending only the buffered frame bytes (so a cleared
-workspace really goes dark) needs **v18.8.0**. `microSDexp.version()` reports
-what the module is running.
-
-## 3. Install
-
-1. Copy `i2c_microsd_module/` into `lib/` on your `CIRCUITPY` drive.
-2. `adafruit_bus_device` is built into CircuitPython >= 6.3 — if your board
-   lacks `lib/adafruit_bus_device/`, add it from the official bundle.
-3. Save your sketch as `code.py` (or `*.py`).
-
-On a Linux/RPi host with Blinka, install the same library from PyPI:
+On a Linux/RPi host with Blinka, the same library installs from PyPI:
 
 ```sh
 pip install i2c-microsd-expansion-circuitpython
 ```
 
+For packaging a single zip, `pyproject.toml` and `requirements.txt` are included
+so the module can be built with `circuitpython-build-tools`.
 
-**Bundle** (for library authors / a single zip):
+---
 
-```sh
-pip install circuitpython-build-tools==1.21.0
-python -c "import circuitpython_build_tools.build as b; b.library('.', 'bundles', 'adafruit_')"
-```
+## Wiring
 
-Produces `bundles/i2c_microsd_module-py-v<tag>.zip` — the version in the file
-name comes from the git tag, so tag the release before building. Copy the
-`lib/i2c_microsd_module/` inside onto the `CIRCUITPY` drive.
-
-## 4. Wiring
-
-Connect your board to the module with just 4 wires:
-
-| Board | module |
+| Board | Module |
 |---|---|
 | SDA | SDA |
 | SCL | SCL |
 | GND | GND |
-| 3.3 V or 5 V | Power (one only, never both) |
+| 3.3 V **or** 5 V | Power (one only, never both) |
 
-- **No external level shifter** — the module handles 3.3 V / 5 V logic.
-- **Pull-ups:** 3.3k fitted on module (disable via underside trace cut if host supplies its own); 3.3k chosen over 4.7k for FM+ (1 MHz) I2C. — use your host/MCU internal pull-ups.
-- **Power: 5 V *or* 3.3 V, pick one** — never tie both to the same bus.
-- **Expansion pins:** PA5 (also the ADC input), PB2, PB3 — digital out via
-  `write_pin()`, or a WS2812B data line via `show_neopixels()`. They are
-  3.3 V logic; a 5 V strip needs a level shifter on its DIN.
+- The module handles 3.3 V / 5 V bus logic — no external level shifter.
+- 3.3 kΩ pull-ups are fitted on the module; remove them via the underside trace
+  cut if your host supplies its own.
+- Power from 5 V *or* 3.3 V, never both. The expansion pins are 3.3 V logic;
+  a 5 V LED strip needs a level shifter on DIN.
 
-### ESP32-S3 Super Mini (validated)
+See [docs/wiring.md](docs/wiring.md) for board-specific pin notes.
 
-| Wire | ESP32-S3 Super Mini | module |
-|---|---|---|
-| SDA | IO2 (`board.IO2`) | SDA |
-| SCL | IO1 (`board.IO1`) | SCL |
-| GND | GND | GND |
-| Power | 3V3 (or 5 V — choose one) | Power (one only) |
+---
 
-## 5. API reference
-
-### `I2CmicroSD(i2c, address=0x6E, scl_hz=400000, ...)`
-
-Create a module instance. `i2c` is a `busio.I2C` bus you create and own.
-`address` is the I²C address (default `0x6E`). `scl_hz` feeds timeout scaling.
+## Quick start
 
 ```python
+import board
+import busio
+from i2c_microsd_module import I2CmicroSD
+
+# Use the SCL/SDA pins for your board, e.g. board.IO1/board.IO2 on
+# an ESP32-S3 Super Mini, or board.GP1/board.GP0 on RP2040.
+i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)
 microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
-```
 
-Or use the convenience builder:
-
-```python
-microSDexp = I2CmicroSD.from_bus(i2c, address=0x6E)
-```
-
-### `begin()`
-
-Probe the module on the I²C bus. Returns `True` when the module responds.
-
-```python
 if not microSDexp.begin():
     raise SystemExit("microSD expansion not found")
+
+with microSDexp.open("HELLO.TXT", "w") as f:
+    f.write(b"HELLO-WORLD")
+
+with microSDexp.open("HELLO.TXT", "r") as f:
+    print(f.read(32))        # b'HELLO-WORLD'
 ```
 
-### `open(path, mode)`
+The default address is `0x6E`; bus speeds of 100 kHz, 400 kHz, and 1 MHz are
+supported. `I2CmicroSD.from_bus(i2c, address=0x6E)` is a convenience builder.
 
-Open a file. Mode is `"r"` (read), `"w"` (write/create), or `"a"` (append).
-Returns `MicroSDExpFile` or `None`.
+---
+
+## Using the library
+
+### Files
 
 ```python
-f = microSDexp.open("data.log", "w")
-f.write(b"sensor reading\n")
-f.close()
+# Write / append / read
+with microSDexp.open("data.log", "w") as f:      # create/truncate
+    f.write(b"a,b,c\n")
+    f.sync()                                      # optional commit
 
-r = microSDexp.open("data.log", "r")
-print(r.read(64))
-r.close()
+with microSDexp.open("log.csv", "a") as f:        # append
+    f.write(b"1,2,3\n")
+
+with microSDexp.open("data.log", "r") as f:
+    data = f.read(64)                             # short at EOF
+
+# Explicit openers are also available
+microSDexp.open_write("x.bin")
+microSDexp.open_read("x.bin")
+microSDexp.open_append("log.csv")
 ```
 
-### `MicroSDExpFile.write(data)` / `read(n)`
+`write()` flow-paces automatically; `read()` returns `b""` at EOF. The file object
+is a context manager, so `with` closes it (and commits writes) for you. The
+`MicroSDExpFile` instance exposes its owner as `f.microSDexp`.
 
-Read or write bytes to the open file. Writes are flow-paced automatically.
-
-```python
-f.write(b"hello world")
-data = r.read(128)
-```
-
-### `MicroSDExpFile.sync()` / `close()`
-
-`sync()` waits until all written bytes are committed to the card.
-`close()` closes the file (and syncs if writing).
-
-### `exists(path)` / `file_size(path)` / `is_directory(path)`
-
-Query the card without opening a file.
-
-```python
-if microSDexp.exists("data.bin"):
-    sz = microSDexp.file_size("data.bin")
-    if not microSDexp.is_directory("data.bin"):
-        # it's a file
-```
-
-### `mkdir(path)` / `rmdir(path)` / `remove(path)`
-
-Create directories, remove empty directories, or delete files.
+### Directories and queries
 
 ```python
 microSDexp.mkdir("logs")
-microSDexp.remove("temp.tmp")
+microSDexp.remove("old.tmp")
+microSDexp.rmdir("empty")
+
+if microSDexp.exists("data.bin"):
+    size = microSDexp.file_size("data.bin")
+    is_dir = microSDexp.is_directory("data.bin")
+
+for entry in microSDexp.list_dir("/", max_entries=32):
+    print("D" if entry.is_dir else "F", entry.name, entry.size)
 ```
 
-### `list_dir(path, max_entries=64)`
-
-List a directory. Returns a list of `DirEntry` (name, size, is_dir).
+### Card and module information
 
 ```python
-entries = microSDexp.list_dir("/", max_entries=32)
-for e in entries:
-    kind = "D" if e.is_dir else "F"
-    print(f"{kind} {e.name} {e.size}")
+print(microSDexp.version())             # e.g. "<version>"
+print(microSDexp.firmware_banner())     # full CMD_VERSION answer
+print(microSDexp.firmware_clock_hz())   # measured module clock
+print(microSDexp.temperature_k())       # whole kelvin; 0xFFFF on error
+print(microSDexp.adc_pa5())             # raw ADC; 0xFFFF on error/unavailable
+
+info = microSDexp.card_info()
+print(info.mounted, info.fat_type, info.sector_count, info.sck_hz)
 ```
 
-### `version()` / `temperature_k()` / `adc_pa5()` / `card_info()`
+`card_present()` returns `True` while a card is inserted — use it as a guard
+before writing, or to drive your own logic. The module also NACKs card commands
+while no card is inserted.
 
-Read module status and card information. Both `temperature_k()` and
-`adc_pa5()` return `0xFFFF` on any failure (bus error, short read, or an
-unavailable ADC channel); check for it before using the value.
+`card_info().fat_type` uses SdFat values: `0` unmounted, `12`/`16`/`32` for
+FAT12/16/32, `64` for exFAT. `sck_hz` is the negotiated card SPI clock — the best
+predictor of throughput. `MICROSDEXP_FAT_*` constants are exported for
+comparisons. `temperature_k()` returns whole kelvin (2-byte LE, rounded to integer K),
+not an ADC count; subtract 273.15 for °C. Both `temperature_k()` and
+`adc_pa5()` return `0xFFFF` on any failure — bus error, short read, or
+unavailable ADC channel — so check for it.
 
-```python
-ver = microSDexp.version()           # version string, e.g. "18.8.19"
-temp = microSDexp.temperature_k()    # whole kelvin; 0xFFFF on error
-adc  = microSDexp.adc_pa5()          # raw ADC; 0xFFFF on error/unavailable
-
-info = microSDexp.card_info()        # mounted, FAT type, sectors, free clusters
-```
-
-`CardInfo` carries `mounted`, `fat_type`, `card_type`, `sector_count`,
-`free_clusters`, `cluster_count` and `sck_hz` — the card clock the module
-negotiated, which is one of the three things that set throughput (see §7).
-
-### `set_pin_mode(pin, mode)` / `write_pin(pin, value)`
-
-Control one of the module's expansion pins: `protocol.MICROSDEXP_PIN_PA5`,
-`MICROSDEXP_PIN_PB2` or `MICROSDEXP_PIN_PB3`. Mode `0` is digital output; other mode
-values are forwarded to the module unchanged. The mode takes effect immediately,
-but **persisting** it to the module's EEPROM is explicit-only — change modes as
-much as you like and call :ref:`save_pin_mode <save_pin_mode>` once when you are
-final. The module never writes EEPROM on a mode change, so dev-loop churn does
-not wear it. An out-of-range mode is rejected.
+### Expansion pins
 
 ```python
 from i2c_microsd_module import protocol
 
-microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)
-microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 1)
+microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)   # mode 0 = digital output
+microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 1)      # level 1 = high
+microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 0)      # level 0 = low
+adc = microSDexp.adc_pa5()                                # PA5 ADC
 ```
 
-### `save_pin_mode()` {#save_pin_mode}
+Pin IDs `MICROSDEXP_PIN_PA0` (0), `PA1` (1) and `PA4` (4) join PA5/PB2/PB3;
+`adc_pin(pin)` reads PA5 or PA4. PA0 is digital-only, PA1 adds PWM, PA4 adds
+ADC. ID `7` is reserved.
 
-Persist the currently configured expansion-pin modes and the I²C address to the
-module's EEPROM so they survive a reset or power loss. Sends `CMD_SAVEEEPROM`
-(`0x1A`, STOP only, no payload); each mode already took effect in RAM via
-`set_pin_mode`, so this is the one moment the config sticks. It is **explicit
-only** — nothing auto-persists on a mode change, so a redundant call (nothing
-changed since the last save) is harmless. When you are certain the pin modes and
-address are final, call `save_pin_mode()` once at teardown:
+The mode/level literals come from the module protocol (there are no named aliases):
+`0` in `set_pin_mode` = digital output; `write_pin(..., 0)` = low,
+`write_pin(..., 1)` = high (any nonzero value means high); `format(0)` = automatic,
+`format(1)` = force FAT rebuild.
+
+Pin modes apply in RAM only; persist them (and the I²C address) once when final:
 
 ```python
-microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)
-microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 1)
-...
-microSDexp.save_pin_mode()   # config is final: write it to EEPROM
+microSDexp.save_pin_mode()
 ```
 
-### `show_neopixels(pin, grb, pixel_count=None)`
-
-Drive a WS2812B strip from one expansion pin. `grb` holds raw GRB bytes —
-three per pixel, green first — and the module bit-bangs them out with timing
-derived from its measured clock.
+### WS2812B and bit-bang scripts
 
 ```python
 import time
 from i2c_microsd_module import protocol
 
-frame = bytearray(8 * 3)
-frame[1] = 40                      # first pixel: a little red
-
-microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PA5, 0)   # required: digital output
-microSDexp.bitbang_clear()                            # drop any longer earlier frame
+frame = bytearray(8 * 3)             # GRB, three bytes per pixel
+frame[1] = 40                         # first pixel: a little red
+microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PA5, 0)   # mode 0 = digital output
+microSDexp.bitbang_clear()
 microSDexp.show_neopixels(protocol.MICROSDEXP_PIN_PA5, frame, 8)
-time.sleep(0.003)                                 # frame is clocked out after the ACK
+time.sleep(0.003)                     # keep the bus quiet while it latches
 ```
 
-Three things the library cannot do for you:
+The workspace is 256 bytes ⇒ at most 85 pixels. For custom timing, load a token
+program with `bitbang_buffer()` and run it with
+`bitbang_execute(protocol.MICROSDEXP_BITBANG_PROFILE_SCRIPT)`. Tokens are
+`SET_HIGH`, `SET_LOW`, `DELAY_US`, `DELAY_MS`, and `LOOP_GOTO`; see the
+[Bit-Bang Engine wiki](wiki/Bit-Bang-Engine.md).
 
-1. the pin must already be a digital output;
-2. `bitbang_clear()` before a shorter frame — the module sends every buffered
-   byte, so a stale longer frame would light extra pixels;
-3. no I2C traffic until the frame is on the wire (~30 µs/pixel plus the latch
-   reset), or a following command can split the frame and the tail pixels keep
-   their old colour.
-
-Frame limit: the module workspace is 256 bytes, so a frame is at most
-255 bytes (85 pixels). `show_neopixels()` rejects anything larger with
-`MicroSDExpError.INVALID` without touching the bus. See
-`examples/neopixel_blit.py`.
-
-### `bitbang_set_mode(pin)` / `bitbang_buffer(offset, data, length=None)` / `bitbang_execute(profile)` / `bitbang_clear()`
-
-The engine underneath `show_neopixels`, for custom use. `bitbang_buffer()`
-splits long payloads into `config.BITBANG_MAX`-sized workspace writes
-(120 bytes: command + 3-byte header + payload must fit one transaction).
-Profiles: `protocol.MICROSDEXP_BITBANG_PROFILE_NEOPIXEL` (0x01) and
-`MICROSDEXP_BITBANG_PROFILE_SCRIPT` (0x02) — the script profile plays a token
-program on the module (SET_HIGH, SET_LOW, DELAY_US, DELAY_MS, LOOP_GOTO) with
-interrupts masked. See `examples/bitbang_script.py`.
+### Housekeeping and errors
 
 ```python
-import time
-from i2c_microsd_module import protocol
+microSDexp.set_clock_time(2026, 11, 18, 12, 0, 0)
+microSDexp.reboot()
+microSDexp.format(0)                    # DESTRUCTIVE; 0 = automatic, 1 = force FAT
 
-blink = bytes([0x01, 0x04, 200,   # SET_HIGH, DELAY_MS 200
-               0x02, 0x04, 200,   # SET_LOW,  DELAY_MS 200
-               0x05, 0x00, 5])    # LOOP_GOTO target 0, five passes
-
-microSDexp.bitbang_set_mode(protocol.MICROSDEXP_PIN_PA5)
-microSDexp.bitbang_buffer(0, blink)
-microSDexp.bitbang_execute(protocol.MICROSDEXP_BITBANG_PROFILE_SCRIPT)
-time.sleep(2.1)                   # the module is playing it: keep the bus quiet
-```
-
-### `set_clock_time(...)` / `reboot()` / `format(mode)`
-
-Set the module clock, reboot the microSDexp, or format the card (destructive).
-
-### `last_error` / `sticky_error` / `clear_error()` / `file_open`
-
-Check the last error code or whether a file is currently open.
-
-```python
 if microSDexp.last_error != 0:
-    # handle error
+    ...
 if microSDexp.file_open:
     microSDexp.close()
 if microSDexp.sticky_error != 0: ...   # fault since clear_error()
@@ -330,148 +239,86 @@ first failure since `clear_error()` when you need an error that internal traffic
 cannot hide. `version()` returns `""` with `INVALID` when the banner cannot be
 parsed in the available data.
 
-### `diagnostics()`
+| Value | `MicroSDExpError` | Meaning |
+|---|---|---|
+| 0 | `OK` | No error |
+| 1 | `NO_MODULE` | Module not responding |
+| 2 | `NO_FILE` | No file open |
+| 3 | `OPEN_FAIL` | Open rejected |
+| 4 | `CARD_ERR` | Card / filesystem error |
+| 5 | `QUEUE_FULL` | Module queue full |
+| 6 | `INVALID` | Bad argument |
+| 7 | `OVERFLOW` | Module buffers full |
+| 8 | `TIMEOUT` | Operation timed out |
 
-Returns a one-page health report (module, firmware/protocol version, card,
-filesystem, capacity and free space, I²C address/clock, communication verdict)
-for troubleshooting. Safe before `begin()` (`n/a` for unreadable fields); does
-not change `last_error`.
+---
 
-```python
-print(microSDexp.diagnostics())
-```
+## Performance tips
 
-```text
-I2C microSD Expansion
----------------------
-Module detected:   yes
-Firmware version:  18.8.23
-Protocol version:  2
-SD card detected:  yes
-Filesystem:        FAT32
-Capacity:          3810.0 MiB / 3.72 GiB
-Free space:        3801.9 MiB / 3.71 GiB
-I2C address:       0x6E
-I2C speed:         400 kHz (configured)
-Communication:     OK
-```
+- Use 1 MHz if your board and wiring support it; 400 kHz is a safe default.
+- The negotiated card SPI clock matters more than card capacity. Check
+  `card_info().sck_hz`: a 10 MHz card reaches ~30 KiB/s at a 1 MHz bus; a
+  1 MHz card sits near 18 KiB/s.
+- CircuitPython is the usual limit — one Python transaction per chunk. The
+  interpreter typically reaches about half of what a compiled host can. For the
+  fastest reads, raise the read chunk:
 
-## 6. Examples
+  ```python
+  microSDexp.set_read_chunk_bytes(256)
+  ```
 
-| Example | What it demonstrates |
+  The default is safe on all boards; 256 reduces the number of STATUS polls
+  during a bulk read.
+- `set_poll_interval(ms)` tunes the STATUS poll pause (default 10 ms).
+- Time files after the first one written following a module reset; the card
+  re-trains on first use.
+
+---
+
+## Examples
+
+| Example | Shows |
 |---|---|
-| `basic_readwrite.py` | 64 KB round-trip with CRC verification |
+| `quickstart.py` | Write a file and read it back — start here |
+| `basic_readwrite.py` | 64 KB round trip with CRC32 |
 | `append_and_list.py` | Append writes, directory listing, queries |
-| `simpletest.py` | module probe, version, card info, temperature |
-| `neopixel_blit.py` | WS2812B strip over the bit-bang engine |
+| `simpletest.py` | Probe, version, card info, temperature |
+| `neopixel_blit.py` | WS2812B strip via the bit-bang engine |
 | `bitbang_script.py` | Token scripts for timed pin edges |
-| `sweep_s3.py` | Performance sweep at 100k / 400k / 1 MHz |
-| `exhaustive_s3.py` | Full command table test |
-| `abrupt_s3.py` | Survive mid-write power loss |
+| `sweep.py` | Throughput at 100 kHz / 400 kHz / 1 MHz |
+| `exhaustive.py` | Full command-table test (destructive) |
+| `abrupt_recovery.py` | Recover from mid-write power loss |
+| `diagnostics.py` | One-page health report |
+| `nonblocking_write.py` | Non-blocking submit/poll write |
+| `sensor_ring_logger.py` | 500 Hz sampling with an SRAM ring buffer |
+| `config_save_load.py` | Checked queries and staged settings updates |
+| `dual_module_mirror.py` | Two modules, one bus, `sticky_error` failover |
+| `threshold_bitbang_alert.py` | CSV logging + module-side strobe alert |
 
-Each example is a standalone `code.py` candidate — copy it to `CIRCUITPY`.
+Each example is a standalone program — copy it to `CIRCUITPY` as `code.py`.
 
-## 7. Performance (measured)
+---
 
-### Module side - the negotiated card SPI clock decides
+## Troubleshooting
 
-
-
-Ten cards, 2008-2023, 241 MiB - 119 GiB, one 20-test run each, 256 KB at 1 MHz,
-
-byte-compared on read-back (`bench-test-20261116-*`):
-
-
-
-| Negotiated card SPI | Cards | Write / read (KB/s) |
-
+| Symptom | Likely cause | Fix |
 |---|---|---|
+| `begin()` returns False | Wrong pins, no common GND, mixed power | Check the bus; common GND; one supply only |
+| Card not mounted | exFAT or unformatted card | Reformat FAT16/FAT32 |
+| `NO_CARD` | No card inserted | Insert a card; `card_present()` reports the state |
+| `TIMEOUT` | Bus too slow | Lower the frequency; timeouts scale with the clock |
+| Short reads / NACKs on a Raspberry Pi (Pi 4 or earlier) | Broadcom BSC silicon bug with clock stretching | Add `dtoverlay=i2c-gpio` to `/boot/config.txt`, or use a Pi 5 |
+| `OVERFLOW` | Writing faster than the module commits | Slow down; the library flow-paces |
+| Short reads | Reading before completion | Use `f.read()` in a loop until it returns `b""` |
+| Strip stays dark | Pin not an output / wrong data pin | `set_pin_mode(pin, 0)` first |
+| Old pixels remain | Command sent mid-frame | Delay a frame time after `show_neopixels()` |
+| Stuck in `ERROR` / `BUSY_SD` after a host bug | Malformed or out-of-order traffic latched the module state — it did not crash | **Last resort:** `reboot()` (a `0x2F` write; the module self-resets). Retrying alone will not clear it |
 
-| **10 MHz** | 8 of 10 (FAT16/SD2 and FAT32/SDHC, 241 MiB - 119 GiB) | **30.4 - 33.2 / 30.4 - 30.7** |
+Deep protocol detail is in the [wiki](wiki/Home.md). For the Broadcom host bug
+and its workaround, see
+[Clock stretching and Raspberry Pi hosts](wiki/Protocol-Reference.md#clock-stretching-and-raspberry-pi-hosts).
 
-| **1 MHz** | 2 of 10 (both FAT16/SD2, 1876 MiB) | **17.8 - 17.9 / 18.3** |
-
-
-
-| Card | Made | FS / class | Capacity | Card SPI | Write / read |
-
-|---|---|---|---|---|---|
-
-| SU256 | 10/2008 | FAT16 / SD2 | 241 MiB | 10 MHz | 30.9 / 30.7 |
-
-| SU01G | 5/2009 | FAT16 / SD2 | 968 MiB | 10 MHz | 32.9 / 30.7 |
-
-| SD02G | 10/2010 | FAT16 / SD2 | 1876 MiB | **1 MHz** | 17.9 / 18.3 |
-
-| SD02G | 10/2010 | FAT16 / SD2 | 1876 MiB | **1 MHz** | 17.8 / 18.3 |
-
-| SU02G | 1/2011 | FAT16 / SD2 | 1886 MiB | 10 MHz | 33.0 / 30.6 |
-
-| (no product string) | 9/2020 | FAT32 / SDHC | 3810 MiB | 10 MHz | 33.2 / 30.7 |
-
-| SD16G | 4/2022 | FAT32 / SDHC | 7454 MiB | 10 MHz | 33.1 / 30.4 |
-
-| SD16G | 3/2023 | FAT32 / SDHC | 15270 MiB | 10 MHz | 33.2 / 30.7 |
-
-| SR128 | 7/2020 | FAT32 / SDHC | 121942 MiB | 10 MHz | 32.7 / 30.5 |
-
-| SD16G | 3/2021 | FAT32 / SDHC | 29818 MiB | 10 MHz | 33.1 / 30.7 |
-
-
-
-- Capacity and FAT type are not the axis; the negotiated card SPI clock is.
-
-- Card-side failures are the card's: FORMAT failed on 4 of 10 cards (card error
-
-  or test-budget timeout) while every other test passed on every mounted card.
-
-- The runner now probes the fastest write pacing first and applies it, so the
-
-  throughput tests below report the best mode for the card.
-- The runner now probes the fastest write pacing first and applies it, so the
-throughput tests report the best mode for the card. Measured: 256 KB write on
-the 15270 MiB SD16G card rose from 33.2 to **43.1 KB/s** (+30 %) with read
-unchanged at 30.7, flat from 512 KB to 3 MB.
-
-
-
-### CircuitPython host (ESP32-S3 Super Mini)
-
-64 KB round-trip, module firmware 18.7.6, FAT16/SD2 card that negotiated a
-1 MHz card SPI, `examples/sweep_s3.py` — pattern `(i*7+3)&0xFF`,
-CRC32 `D660AF09`, 0 mismatches at every speed:
-
-| I2C | Write | Read |
-|---|---|---|
-| 100 kHz | 5.8 KB/s | 7.0 KB/s |
-| 400 kHz | 11.2 KB/s | 13.2 KB/s |
-| 1 MHz | 13.4 KB/s | 16.0 KB/s |
-
-Raw drain (no CRC work inside the loop) is 7.1 / 14.8 / 18.3 KB/s; a pure
-tile-write loop reaches 6.2 / 12.4 / 15.2 KB/s.
-
-**Read this together with the card table:** on that card the module itself
-tops out at 17.8 / 18.3 KB/s, and the CircuitPython host reaches 13.4 / 16.0
-KB/s at 1 MHz — the interpreter, one Python transaction per chunk, is the
-limit. On a 10 MHz-SPI card the module reaches ~33 KB/s, so a CircuitPython
-host at ~16 KB/s becomes further behind: the host, not the card, decides.
-Only a compiled host reaches the card's ceiling.
-
-Full method, artifact names and JSON field map: `docs/metrics.md`.
-
-## 8. Error codes
-
-| Code | Meaning |
-|---|---|
-| 0 `OK` | No error |
-| 1 `NO_MODULE` | module not responding |
-| 2 `NO_FILE` | No file open |
-| 3 `OPEN_FAIL` | Open rejected |
-| 4 `CARD_ERR` | Card/filesystem error |
-| 5 `QUEUE_FULL` | module queue full |
-| 6 `INVALID` | Bad argument |
-| 7 `OVERFLOW` | module buffers full |
-| 8 `TIMEOUT` | Operation timed out |
+---
 
 ## Blocking behavior (important)
 
@@ -482,8 +329,9 @@ level), but your sketch/application **is blocked** for the duration. Plan for
 this with watchdogs, real-time loops, cooperative schedulers and ESP32 tasks.
 
 Timeouts scale up on slow buses (`base × 100000 / I2C_Hz`, floor `base`, 2× below
-50 kHz) and are **capped at 120 s** by the host. The ESP32 gateway's `cardinfo`
-shows the configured bus clock.
+50 kHz) and are **capped at 120 s** by the host. `format()` is the exception: it
+uses an unscaled 300 s budget. The ESP32 gateway's `cardinfo` shows the
+configured bus clock.
 
 | Method | Typical wait | Worst case |
 |---|---|---|
@@ -497,7 +345,7 @@ shows the configured bus clock.
 | `read()` | until bytes arrive | 30 s, up to 120 s cap |
 | `sync()` | until bytes commit | 30 s, up to 120 s cap |
 | `close()` | sync + one op wait | ~45 s typical, up to two capped waits |
-| `format()` | destructive, long | base 300 s but capped to 120 s per wait |
+| `format()` | destructive, long | 300 s (unscaled; not subject to the 120 s cap) |
 | `mkdir/rmdir/remove/exists/is_directory/file_size/version/firmware_banner/card_info/list_dir` | one op wait | 15 s, up to 120 s cap |
 | `bitbang_*()` / `show_neopixels()` / `save_pin_mode()` | one I²C transaction | module-side execution is not awaited |
 | `diagnostics()` | a few STATUS reads | no wait loops |
@@ -521,6 +369,33 @@ ok, isdir = microSDexp.is_directory_checked("DIR")
 `ok` is `False` on I²C/card/path error; inspect `last_error` then. `last_ok` is
 a shorthand for `last_error == MicroSDExpError.OK`. The original methods are
 unchanged and remain convenient when a failed query can simply mean "no".
+
+## Diagnostics
+
+`diagnostics()` returns a one-page report for troubleshooting:
+
+```python
+microSDexp.begin()
+print(microSDexp.diagnostics())
+```
+
+```text
+I2C microSD Expansion
+---------------------
+Module detected:   yes
+Firmware version:  <version>
+Protocol version:  2
+SD card detected:  yes
+Filesystem:        FAT32
+Capacity:          3810.0 MiB / 3.72 GiB
+Free space:        3801.9 MiB / 3.71 GiB
+I2C address:       0x6E
+I2C speed:         400 kHz (configured)
+Communication:     OK
+```
+
+It is safe to call before `begin()`; unreadable fields show as `n/a`. The call
+does not change `last_error`.
 
 ## Non-blocking API
 
@@ -562,12 +437,12 @@ operation may be pending at a time.
 No compile-time flag is needed (unlike the Arduino port); the blocking methods
 remain available and unchanged. See `nonblocking_write.py`.
 
-## 9. Documentation
+## Documentation
 
-Full API documentation is published at https://i2c-microsd-expansion-circuitpython.readthedocs.io/ and can be built locally with Sphinx from docs/.
+Full API documentation is available at https://i2c-microsd-expansion-circuitpython.readthedocs.io/ and can be built locally with `Sphinx <https://www.sphinx-doc.org/>`_ from `docs/`.
 
 ---
 
-## 9. License
+## License
 
-MIT. Not affiliated with the SD Association.
+MIT. See [LICENSE](LICENSE). Not affiliated with the SD Association.

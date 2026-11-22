@@ -60,7 +60,7 @@ got = 0
 mism = 0
 buf = bytearray(256)
 while got < KBYTES:
-    # Ask for a full v18.8.21 drain (both of the module's 128 B TX buffers);
+    # Ask for a full drain (both of the module's 128 B TX buffers);
     # read() chunks internally if the bus carries less.
     want = min(256, KBYTES - got)
     data = r.read(want)

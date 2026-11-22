@@ -31,9 +31,8 @@ Requirements
 
 * A CircuitPython board with an ``busio.I2C`` bus.
 * An I²C microSD Expansion module with a FAT16/FAT32 card.
-* Firmware 18.5.x or newer for files, 18.5.2 for pins/bit-bang and 18.8.0 for
-  banner frames and the measured-clock report. Check with
-  ``microSDexp.version()``.
+* Protocol revision 2 for files, pins/bit-bang, banner frames and the
+  measured-clock report. Check with ``microSDexp.version()``.
 
 Installation
 ------------

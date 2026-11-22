@@ -9,7 +9,7 @@ Transport mirrors the C++ library verbatim:
   command and read; module discards the command on STOP),
 * ACK is not committed (``opDone``/``result`` latch),
 * flow-paced writes (``rxFree``-guided, 0 blind retries),
-* ``CLOSE_FLUSH`` barrier on open after any gap > 4 s (aabrupt),
+* ``CLOSE_FLUSH`` barrier on open after any gap > 4 s (abrupt host loss),
 * 6x open retry, first barrier unconditional.
 
 Split into :class:`I2CmicroSD` (address/sentinel) and :class:`MicroSDExpFile`.
@@ -59,6 +59,7 @@ class MicroSDExpError:
     INVALID = 6
     OVERFLOW = 7
     TIMEOUT = 8
+    NO_CARD = 9
 
 
 class _ErrorSlot:
@@ -153,6 +154,9 @@ class DirEntry:
 
 # Expansion pin -> module command byte (the pair is per pin on the wire).
 _PIN_IDS = (
+    protocol.MICROSDEXP_PIN_PA0,
+    protocol.MICROSDEXP_PIN_PA1,
+    protocol.MICROSDEXP_PIN_PA4,
     protocol.MICROSDEXP_PIN_PA5,
     protocol.MICROSDEXP_PIN_PB2,
     protocol.MICROSDEXP_PIN_PB3,
@@ -161,11 +165,17 @@ _PIN_MODE_CMD = {
     protocol.MICROSDEXP_PIN_PA5: protocol.MICROSDEXP_CMD_PA5_SET_MODE,
     protocol.MICROSDEXP_PIN_PB2: protocol.MICROSDEXP_CMD_PB2_SET_MODE,
     protocol.MICROSDEXP_PIN_PB3: protocol.MICROSDEXP_CMD_PB3_SET_MODE,
+    protocol.MICROSDEXP_PIN_PA0: protocol.MICROSDEXP_CMD_PA0_SET_MODE,
+    protocol.MICROSDEXP_PIN_PA1: protocol.MICROSDEXP_CMD_PA1_SET_MODE,
+    protocol.MICROSDEXP_PIN_PA4: protocol.MICROSDEXP_CMD_PA4_SET_MODE,
 }
 _PIN_CONTROL_CMD = {
     protocol.MICROSDEXP_PIN_PA5: protocol.MICROSDEXP_CMD_PA5_CONTROL,
     protocol.MICROSDEXP_PIN_PB2: protocol.MICROSDEXP_CMD_PB2_CONTROL,
     protocol.MICROSDEXP_PIN_PB3: protocol.MICROSDEXP_CMD_PB3_CONTROL,
+    protocol.MICROSDEXP_PIN_PA0: protocol.MICROSDEXP_CMD_PA0_CONTROL,
+    protocol.MICROSDEXP_PIN_PA1: protocol.MICROSDEXP_CMD_PA1_CONTROL,
+    protocol.MICROSDEXP_PIN_PA4: protocol.MICROSDEXP_CMD_PA4_CONTROL,
 }
 
 
@@ -278,8 +288,8 @@ class I2CmicroSD:
     def set_read_chunk_bytes(self, n):
         """Bytes requested per READ drain, clamped to 1..256.
 
-        Defaults to ``config.READ_CHUNK_BYTES`` (256, matching the v18.8.21
-        firmware's two staged 128 B TX buffers). Lower it for a bus/port that
+        Defaults to ``config.READ_CHUNK_BYTES`` (256, matching the module's
+        two staged 128 B TX buffers). Lower it for a bus/port that
         cannot carry the full chunk in one transaction.
         """
         if n < 1:
@@ -333,9 +343,9 @@ class I2CmicroSD:
             return 0
 
     def raw_write(self, cmd, data=b""):
-        """Raw command + STOP transaction (afulltest-style harness parity).
+        """Send a raw command + STOP transaction (advanced users).
 
-        Returns True on ACK, False on NACK. Mirrors the ESP32 harness
+        Returns True on ACK, False on NACK. Matches the reference implementation
         ``moduleSend(cmd, data, stop=true)``."""
         return self._write(bytes([cmd]) + bytes(data))
 
@@ -411,6 +421,14 @@ class I2CmicroSD:
         self._last_error = MicroSDExpError.TIMEOUT
         return False
 
+    def reset_async_state(self):
+        """Clear an abandoned op plus the optimistic file state it set."""
+        self._async_pending = False
+        self._file_open = False
+        self._read_started = False
+        self._written = 0
+        self._base_written = 0
+
     def begin(self):
         """Probe the module. The real address is read from STATUS rev.
 
@@ -419,6 +437,7 @@ class I2CmicroSD:
         the 0x6E default, matching the Arduino library. Returns True on
         ACK of any module rev 2 STATUS.
         """
+        self.reset_async_state()  # a re-begin follows a power cycle / reconnect
         st = self.read_status()
         if st is not None:
             self._last_error = MicroSDExpError.OK
@@ -495,18 +514,25 @@ class I2CmicroSD:
         return (err, result)
 
     # ---- legacy queries + dirs ----
+    def _guard_single_handle(self):
+        """Mutating housekeeping commands must not disturb an open file/op."""
+        if self._file_open or self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        return True
+
     def mkdir(self, path):
-        if not self.valid_path(path):
+        if not self._guard_single_handle() or not self.valid_path(path):
             return False
         return self._legacy_op(protocol.MICROSDEXP_CMD_MAKE_DIR, path)[0] == 0
 
     def rmdir(self, path):
-        if not self.valid_path(path):
+        if not self._guard_single_handle() or not self.valid_path(path):
             return False
         return self._legacy_op(protocol.MICROSDEXP_CMD_REMOVE_DIR, path)[0] == 0
 
     def remove(self, path):
-        if not self.valid_path(path):
+        if not self._guard_single_handle() or not self.valid_path(path):
             return False
         return self._legacy_op(protocol.MICROSDEXP_CMD_REMOVE_FILE, path)[0] == 0
 
@@ -546,14 +572,13 @@ class I2CmicroSD:
     def firmware_banner(self):
         """Full identification banner returned by CMD_VERSION (0x0F).
 
-        Firmware >= 18.8.0 answers with a multi-line banner whose first line is
+        The module answers with a multi-line banner whose first line is
         the measured clock, not the version::
 
-            Clock: 20000000 Hz (fuse OSCCFG=0x7E)
-            I2C microSD Expansion v18.8.22
+            Clock: <measured Hz>
+            I2C microSD Expansion v<version>
             Copyright (C) 2026 syntax1269@gmail.com
 
-        Older firmware answers with the bare version string ("18.7.6").
         """
         buf = bytearray(config.VERSION_BANNER_BYTES)
         n = self._write_then_read(bytes([protocol.MICROSDEXP_CMD_VERSION]),
@@ -567,10 +592,9 @@ class I2CmicroSD:
         return bytes(buf[:end]).decode("ascii", "replace").strip()
 
     def version(self):
-        """Firmware version string (e.g. "18.8.22"), or "" on error.
+        """Firmware version string, or "" on error.
 
-        Accepts both the bare string of firmware <= 18.7.x and the banner of
-        firmware >= 18.8.0 (where the first line is the clock).
+        Accepts the version token from the banner (first line is the clock).
         """
         text = self.firmware_banner()
         for raw in text.split():
@@ -585,7 +609,7 @@ class I2CmicroSD:
         return ""
 
     def firmware_clock_hz(self):
-        """Clock the module measured at power-up (firmware >= 18.8.0), else 0."""
+        """Clock the module measured at power-up, else 0."""
         for line in self.firmware_banner().splitlines():
             line = line.strip()
             if line.lower().startswith("clock:"):
@@ -603,10 +627,17 @@ class I2CmicroSD:
         self._last_error = MicroSDExpError.OK
         return _le16(buf, 0)
 
-    def adc_pa5(self):
-        """Raw 12-bit ADC word from PA5; 0xFFFF on error/unavailable channel."""
+    def adc_pin(self, pin):
+        """Raw 12-bit ADC word by logical pin ID (PA5=5, PA4=4)."""
+        commands = {
+            protocol.MICROSDEXP_PIN_PA5: protocol.MICROSDEXP_CMD_ADC_READ_PA5,
+            protocol.MICROSDEXP_PIN_PA4: protocol.MICROSDEXP_CMD_ADC_READ_PA4,
+        }
+        if pin not in commands:
+            self._last_error = MicroSDExpError.INVALID
+            return 0xFFFF
         buf = bytearray(3)
-        if self._write_then_read(bytes([protocol.MICROSDEXP_CMD_ADC_READ_PA5]), 3, buf) < 2:
+        if self._write_then_read(bytes([commands[pin]]), 3, buf) < 2:
             self._last_error = MicroSDExpError.INVALID
             return 0xFFFF
         if buf[0] == 0xFF and buf[1] == 0xFF:
@@ -614,6 +645,23 @@ class I2CmicroSD:
             return 0xFFFF
         self._last_error = MicroSDExpError.OK
         return _le16(buf, 0)
+
+    def adc_pa5(self):
+        """Raw 12-bit ADC word from PA5."""
+        return self.adc_pin(protocol.MICROSDEXP_PIN_PA5)
+
+    def card_present(self):
+        """True while a card is inserted; False on no card or I/O error.
+
+        Sets ``last_error`` to ``NO_CARD`` when the answer is "no card".
+        """
+        buf = bytearray(1)
+        if self._write_then_read(bytes([protocol.MICROSDEXP_CMD_CARD_PRESENT]), 1, buf) < 1:
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        self._last_error = (MicroSDExpError.OK if buf[0]
+                            else MicroSDExpError.NO_CARD)
+        return buf[0] != 0
 
     def card_info(self):
         """24-byte CARD_INFO snapshot as CardInfo, or None."""
@@ -780,7 +828,12 @@ class I2CmicroSD:
         if not self._async_pending:
             return st.error
         self._async_pending = False
-        if op.kind == OP_OPEN_WRITE:
+        if st.error != 0 and op.kind in (OP_OPEN_WRITE, OP_OPEN_READ):
+            # The submit path set _file_open optimistically. Undo it when the
+            # OPEN fails, and never prime a stream on a file that never opened.
+            self._file_open = False
+            self._read_started = False
+        elif op.kind == OP_OPEN_WRITE:
             self._base_written = st.result
         elif op.kind == OP_OPEN_READ:
             self._base_written = st.result
@@ -1002,10 +1055,16 @@ class I2CmicroSD:
 
     def reboot(self):
         ok = self._write(bytes([protocol.MICROSDEXP_CMD_REBOOT]))
+        # The module drops every in-flight op on reset; an abandoned token
+        # must not leave _async_pending set forever.
+        self.reset_async_state()
         self._last_error = MicroSDExpError.OK if ok else MicroSDExpError.NO_MODULE
 
     def format(self, mode=0):
         """Explicit-only format (no token — guards live in sketch/UI)."""
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return False
         if mode > 1:
             self._last_error = MicroSDExpError.INVALID
             return False
@@ -1146,6 +1205,9 @@ class I2CmicroSD:
         return True
 
     def _open_via_cmd(self, cmd, path):
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return False
         if not self.valid_path(path):
             return False
         self._append_mode = False
@@ -1195,6 +1257,12 @@ class I2CmicroSD:
 
     def write(self, data):
         """Flow-paced push. Returns bytes accepted."""
+        if not data:
+            self._last_error = MicroSDExpError.OK  # zero-length is a no-op
+            return 0
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return 0
         if not data or not self._file_open:
             if not self._file_open:
                 self._last_error = MicroSDExpError.NO_FILE
@@ -1244,6 +1312,12 @@ class I2CmicroSD:
 
     def read(self, n):
         """Read up to n bytes. Returns bytes (short at EOF)."""
+        if n == 0:
+            self._last_error = MicroSDExpError.OK  # zero-length is a no-op
+            return b""
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return b""
         if n == 0 or not self._file_open:
             if not self._file_open:
                 self._last_error = MicroSDExpError.NO_FILE
@@ -1297,6 +1371,9 @@ class I2CmicroSD:
         return bytes(out)
 
     def sync(self):
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return False
         if not self._file_open or self._append_mode or self._read_started:
             return True
         target = self._base_written + self._written
@@ -1305,6 +1382,9 @@ class I2CmicroSD:
         return ok
 
     def close(self):
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return False
         if not self._file_open:
             return True
         if self._append_mode:
