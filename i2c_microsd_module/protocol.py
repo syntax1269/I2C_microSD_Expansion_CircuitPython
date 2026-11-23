@@ -18,8 +18,11 @@ MICROSDEXP_CMD_LIST_DIR = 0x08  # STOP -> TX-stream entries: 'F'/'D' + NUL basen
 MICROSDEXP_CMD_MAKE_DIR = 0x09  # STOP -> create directory at Filename
 MICROSDEXP_CMD_REMOVE_DIR = 0x0A  # STOP -> remove empty directory
 MICROSDEXP_CMD_REMOVE_FILE = 0x0B  # STOP -> delete file at Filename
-MICROSDEXP_CMD_CLOCK_SET = 0x0E  # write: 6 B [Y,M,D,h,m,s]; STOP applies
-MICROSDEXP_CMD_VERSION = 0x0F  # read: NUL-free version string
+MICROSDEXP_CMD_CLOCK = 0x0E  # write/read: 6 B [year-2000, month, day, hour, minute, second];
+                             # STOP applies the write; a read returns the SAME 6 bytes
+                             # (software RTC used for FAT file timestamps; it keeps advancing once set)
+MICROSDEXP_CMD_CLOCK_SET = MICROSDEXP_CMD_CLOCK  # legacy name, same wire command
+MICROSDEXP_CMD_VERSION = 0x0F  # read: NUL-terminated 3-line firmware banner
 
 # ---- Pin / extension commands ----
 MICROSDEXP_CMD_PA5_SET_MODE = 0x10
@@ -33,7 +36,10 @@ MICROSDEXP_CMD_TEMP_READ = 0x17  # read: temperature
 MICROSDEXP_CMD_ADC_READ_PA5 = 0x18  # read: 12-bit ADC (PA5)
 MICROSDEXP_CMD_ADC_READ_PB3 = 0x19
 MICROSDEXP_CMD_SAVEEEPROM = 0x1A  # STOP -> persist pin modes + I2C addr to EEPROM (explicit only)
+MICROSDEXP_CMD_MODULE_CLOCK = 0x1B  # read: 4 B LE measured CPU clock (Hz)
 MICROSDEXP_CMD_PIN_STATE_READ = 0x1C
+MICROSDEXP_CMD_PIN_MODE_READ = 0x1E  # read: 6 B mode per pin, 0xFF = pin absent
+MICROSDEXP_CMD_VOLUME_NAME = 0x1F  # read: 16 B NUL-terminated volume label
 # Extra user pins
 MICROSDEXP_CMD_PA0_SET_MODE = 0x32
 MICROSDEXP_CMD_PA0_CONTROL = 0x33
@@ -50,16 +56,13 @@ MICROSDEXP_CMD_WRITE = 0x22  # write: payload block -> RX buffers
 MICROSDEXP_CMD_READ = 0x23  # write: request block; read: drain TX buffer
 MICROSDEXP_CMD_CLOSE_FLUSH = 0x24  # write: STOP enqueues CLOSE (flush + close)
 MICROSDEXP_CMD_OPEN_READ = 0x25  # write: filename bytes; STOP enqueues OPEN (read-only)
-MICROSDEXP_CMD_DIAG = 0x26
-MICROSDEXP_CMD_DIAG2 = 0x27
 MICROSDEXP_CMD_FORMAT = 0x28  # write: 1 B mode (0=auto, 1=force FAT); STOP enqueues format
 MICROSDEXP_CMD_CARD_INFO = 0x29  # read: 24-byte card/volume snapshot (LE always)
-MICROSDEXP_CMD_SD_DIAG = 0x2A
 MICROSDEXP_CMD_BITBANG_SET_MODE = 0x2B
 MICROSDEXP_CMD_BITBANG_BUFFER = 0x2C
 MICROSDEXP_CMD_BITBANG_EXECUTE = 0x2D
 MICROSDEXP_CMD_BITBANG_CLEAR = 0x2E
-MICROSDEXP_CMD_REBOOT = 0x2F  # write: reboot module (WDT reset from loop)
+MICROSDEXP_CMD_REBOOT = 0x2F  # write: reboot module
 MICROSDEXP_CMD_CARD_PRESENT = 0x39  # read: 1 byte, 1 = card inserted
 
 # ---- Module expansion pin IDs (bit-bang and pin control) ----

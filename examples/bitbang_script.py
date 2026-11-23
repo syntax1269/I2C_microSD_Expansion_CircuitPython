@@ -3,10 +3,9 @@
 
 """bitbang_script — run a token script on the module (bit-bang profile 0x02).
 
-Port of BitBangScript.ino. The script lives in the module's 256-byte
-workspace and the module plays it itself after the execute command, so the
-host is not involved while it runs: that is how to make timed edges that
-I2C latency would blur.
+The script lives in the module's 256-byte workspace and the module plays it
+itself after the execute command, so the host is not involved while it runs:
+that is how to make timed edges that I2C latency would blur.
 
 Wiring: whatever the pin should drive -- an LED with a series resistor to
 GND, a scope probe, a small piezo, or a NeoPixel data line.
@@ -14,7 +13,7 @@ GND, a scope probe, a small piezo, or a NeoPixel data line.
 Script tokens:
   0x01              SET_HIGH
   0x02              SET_LOW
-  0x03  usL usH     DELAY_US     1..65535 us, counted in CPU cycles
+  0x03  usL usH     DELAY_US     1..65535 us
   0x04  ms          DELAY_MS     1..255 ms
   0x05  target cnt  LOOP_GOTO    jump to byte offset <target>, <cnt> passes
   0x00 (or any unrecognised byte) ends the script
@@ -24,9 +23,9 @@ Rules:
      engine (bitbang_set_mode) first;
   2. clear the workspace before buffering, or the script runs on into
      whatever the previous script left behind;
-  3. the module masks its millis tick while the script plays and its
-     watchdog is 8.2 s: keep scripts short, and start no I2C traffic until
-     the script has finished (the sleep after each play below).
+  3. a script run is limited to about 8.2 s: keep scripts short, and start
+     no I2C traffic until the script has finished (the sleep after each
+     play below).
 """
 
 import time

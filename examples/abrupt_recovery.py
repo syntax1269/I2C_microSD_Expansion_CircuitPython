@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
 # SPDX-License-Identifier: MIT
 
-"""abrupt_s3 — 7 s I2C silence recovery for the I²C microSD Expansion (port of aabrupt).
+"""Abrupt-recovery test: 7 s I2C silence recovery for the I²C microSD Expansion.
 
 Phase 1: OPEN_WRITE + partial 2048 B write -> 7 s silence.
 Phase 2: STATUS/CARD_INFO alive, file == 2048 B prefix byte-perfect.

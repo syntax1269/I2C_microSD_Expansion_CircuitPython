@@ -6,9 +6,11 @@
 Implements the subset of ``I2CDevice`` the library uses:
 
 * ``device_address`` (mutable for the begin() scan),
-* ``write(payload)`` — STOP transactions (0x01/0x21/0x22/0x24/0x25/0x28/0x2F/legacy),
+* ``write(payload)`` — STOP transactions (0x01/0x21/0x22/0x24/0x25/0x28/0x2F/
+  CLOCK 0x0E/legacy),
 * ``write_then_readinto(out, inn)`` — repeated-START reads (STATUS 0x20,
-  VERSION 0x0F, READ 0x23, CARD_INFO 0x29, TEMP 0x17, ADC 0x18),
+  VERSION 0x0F, CLOCK 0x0E, MODULE_CLOCK 0x1B, PIN_MODE_READ 0x1E,
+  VOLUME_NAME 0x1F, READ 0x23, CARD_INFO 0x29, TEMP 0x17, ADC 0x18),
 * ``__enter__/__exit__`` (lock no-op).
 
 State machine mirrors the real module closely enough for the suite:
@@ -18,7 +20,7 @@ State machine mirrors the real module closely enough for the suite:
 * ``op_done`` advances on every STOP op; STATUS latches ``result``,
 * WRITE appends to the open write file and ``result`` reports committed
   bytes after CLOSE (sync polls ``result >= base+written``),
-* READ stages the file content into the TX buffer; txAvail = remaining,
+* READ returns the file content from the TX buffer; txAvail = remaining,
 * LIST_DIR streams 'F'/'D'+NUL+size LE, 0xFF terminated,
 * append (0x04) appends without opening a module file (open+close per chunk).
 """
@@ -40,11 +42,25 @@ class MockI2CDevice:
         self._state = protocol.MICROSDEXP_ST_IDLE
         self._pending_result = 0
         self._committed = 0
-        self._version = b"1.2.3"
+        # NUL-terminated 3-line banner (CMD_VERSION / 0x0F).
+        self._version = (
+            b"v1.0.0\n"
+            b"I2C microSD Expansion\n"
+            b"Copyright (C) 2026 syntax1269@gmail.com\x00"
+        )
+        self._module_clock = 20000000  # CMD_MODULE_CLOCK / 0x1B
+        self._volume_name = b"I2C_SDCARD"  # CMD_VOLUME_NAME / 0x1F
+        # CMD_CLOCK / 0x0E: software RTC [Y-2000, M, D, h, m, s] for FAT timestamps.
+        # Boots with 2026-11-01 00:00:00; keeps advancing once set.
+        self._clock = bytes([26, 11, 1, 0, 0, 0])
         self._short_read = 0  # bytes to truncate the next read by (0=off)
+        # CMD_PIN_MODE_READ / 0x1E wire order; 0xFF = pin absent on this board.
         self._pa5_mode = 0
         self._pb2_mode = 0
         self._pb3_mode = 0
+        self._pa0_mode = 0xFF
+        self._pa1_mode = 0xFF
+        self._pa4_mode = 0xFF
         # EEPROM: only set once an explicit save command has been received.
         self._eeprom_saved = False
         # Bit-bang engine state (256 B workspace, buffered-length mark).
@@ -202,8 +218,8 @@ class MockI2CDevice:
                 raise OSError(3, "NACK data")
             f.extend(data)
             self._write_pos += len(data)
-            # module commits bytes as the worker drains; surface progress
-            # via STATUS.result so sync() (waitForCommitted) can complete.
+            # module commits bytes as it flushes; surface progress
+            # via STATUS.result so sync() (wait_for_committed) can complete.
             self._pending_result = len(f)
             self._committed = self._pending_result
             return
@@ -294,9 +310,15 @@ class MockI2CDevice:
             self._files = {}
             self._bump(0)
             return
-        if cmd == protocol.MICROSDEXP_CMD_CLOCK_SET:
+        if cmd == protocol.MICROSDEXP_CMD_CLOCK:
+            # Same byte as the legacy MICROSDEXP_CMD_CLOCK_SET name.
             if len(data) != 6:
                 raise OSError(3, "NACK clock len")
+            _year, month, day, hour, minute, second = data
+            if not (1 <= month <= 12 and 1 <= day <= 31 and hour <= 23
+                    and minute <= 59 and second <= 59):
+                raise OSError(3, "NACK clock range")
+            self._clock = bytes(data)
             self._bump(0)
             return
         if cmd == protocol.MICROSDEXP_CMD_REBOOT:
@@ -356,8 +378,20 @@ class MockI2CDevice:
 
         if cmd == protocol.MICROSDEXP_CMD_STATUS:
             data = self._status_bytes()
+        elif cmd == protocol.MICROSDEXP_CMD_CLOCK:
+            data = self._clock  # mock returns the last value written
         elif cmd == protocol.MICROSDEXP_CMD_VERSION:
             data = self._version
+        elif cmd == protocol.MICROSDEXP_CMD_MODULE_CLOCK:
+            data = self._module_clock.to_bytes(4, "little")
+        elif cmd == protocol.MICROSDEXP_CMD_PIN_MODE_READ:
+            data = bytes(
+                (getattr(self, name, 0xFF) & 0xFF)
+                for name in ("_pa5_mode", "_pb2_mode", "_pb3_mode",
+                             "_pa0_mode", "_pa1_mode", "_pa4_mode")
+            )
+        elif cmd == protocol.MICROSDEXP_CMD_VOLUME_NAME:
+            data = (self._volume_name + bytes(16))[:16]
         elif cmd == protocol.MICROSDEXP_CMD_TEMP_READ:
             data = bytes([0x10, 0x01])  # 0x0110 = 272 raw
         elif cmd == protocol.MICROSDEXP_CMD_ADC_READ_PA4:
@@ -370,17 +404,11 @@ class MockI2CDevice:
             data = b"\x00" if not getattr(self, "_card_present", True) else b"\x01"
         elif cmd == protocol.MICROSDEXP_CMD_PIN_STATE_READ:
             data = b"\x00"
-        elif cmd == protocol.MICROSDEXP_CMD_DIAG:
-            data = bytes(16)  # shipping zeros are accepted
-        elif cmd == protocol.MICROSDEXP_CMD_DIAG2:
-            data = bytes(16)
-        elif cmd == protocol.MICROSDEXP_CMD_SD_DIAG:
-            data = bytes(16)
         elif cmd == protocol.MICROSDEXP_CMD_CARD_INFO:
             data = bytes(
                 [
                     1,  # mounted
-                    3,  # fat32
+                    32,  # FAT32 filesystem type value
                     2,  # sdhc
                     0,
                 ]

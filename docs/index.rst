@@ -6,7 +6,7 @@ The module owns the SD card and filesystem; this library opens files, reads and
 writes bytes, lists directories, queries card health and drives the module's
 expansion pins and bit-bang engine.
 
-The sketch owns the bus, exactly as ``Wire.begin()`` does on Arduino.
+Your application owns the I²C bus.
 
 .. code-block:: python
 
@@ -31,8 +31,10 @@ Requirements
 
 * A CircuitPython board with an ``busio.I2C`` bus.
 * An I²C microSD Expansion module with a FAT16/FAT32 card.
-* Protocol revision 2 for files, pins/bit-bang, banner frames and the
-  measured-clock report. Check with ``microSDexp.version()``.
+* Protocol revision 2 for files, pins/bit-bang, the 3-line identification
+  banner (``microSDexp.version()``), the measured CPU clock
+  (``module_clock_hz()``), pin-mode readback (``pin_mode(s)()``), the volume
+  label (``volume_name()``) and the software RTC date/time (``read_clock()``).
 
 Installation
 ------------
@@ -46,12 +48,31 @@ Diagnostics
 -----------
 
 :meth:`~i2c_microsd_module.I2CmicroSD.diagnostics` returns a one-page health
-report for troubleshooting. It is safe before ``begin()`` (unreadable fields
-show as ``n/a``) and does not change ``last_error``.
+report for troubleshooting. It includes the module's current software RTC
+date/time (right after the ``Module detected:`` row), the full firmware
+banner (one row per line), the volume label, measured module clock and all six
+expansion-pin modes. It is safe before ``begin()`` (unreadable fields show as
+``n/a``) and does not change ``last_error``.
 
 .. code-block:: python
 
    print(microSDexp.diagnostics())
+
+Software RTC date/time (file timestamps)
+----------------------------------------
+
+The module keeps a software RTC used for FAT file timestamps; it keeps
+advancing once set and resets to ``2026-11-01 00:00:00`` on boot. Set it once
+at startup for correct file timestamps:
+
+.. code-block:: python
+
+   microSDexp.set_clock(2026, 11, 22, 14, 30, 0)
+   print(microSDexp.read_clock())  # (2026, 11, 22, 14, 30, 0)
+
+``set_clock()`` sends ``[year-2000, month, day, hour, minute, second]`` and
+rejects out-of-range fields with ``INVALID``; ``read_clock()`` returns ``None``
+with ``INVALID`` on a short frame. See ``examples/set_clock.py``.
 
 .. toctree::
     :caption: API Reference
@@ -92,16 +113,16 @@ Blocking behavior
 -----------------
 
 Most high-level methods are **synchronous**: they poll the module's STATUS
-frame with a short ``delay()`` until the operation completes or a timeout
-expires. The I²C bus stays protocol-responsive, but your sketch/application is
-blocked for the duration — plan for watchdogs, real-time loops, cooperative
-schedulers and ESP32 tasks.
+frame in a short sleep/poll loop until the operation completes or a timeout
+expires. The I²C bus stays protocol-responsive, but your application is
+blocked for the duration — plan for real-time loops, cooperative schedulers
+and ESP32 tasks.
 
 Timeouts scale up on slow buses and are capped at 120 s by the host.
-``begin()`` takes ~1.5 s; ``openWrite()``/``openRead()`` may retry up to six
+``begin()`` takes ~1.5 s; ``open_write()``/``open_read()`` may retry up to six
 times; ``write()``/``read()``/``sync()``/``close()`` can each wait tens of
 seconds; ``format()`` is destructive and can take minutes (per-wait cap 120 s).
-``bitbang*()``/``showNeoPixels()``/``savePINMode()``/``diagnostics()`` only do a
+``bitbang*()``/``show_neopixels()``/``save_pin_mode()``/``diagnostics()`` only do a
 bounded number of I²C transactions.
 
 Non-blocking API

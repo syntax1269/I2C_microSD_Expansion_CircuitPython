@@ -150,9 +150,14 @@ for entry in microSDexp.list_dir("/", max_entries=32):
 ### Card and module information
 
 ```python
-print(microSDexp.version())             # e.g. "<version>"
-print(microSDexp.firmware_banner())     # full CMD_VERSION answer
-print(microSDexp.firmware_clock_hz())   # measured module clock
+print(microSDexp.version())             # full 3-line firmware banner
+print(microSDexp.firmware_banner())     # same CMD_VERSION answer
+print(microSDexp.module_clock_hz())     # measured CPU clock (0x1B), Hz
+print(microSDexp.firmware_clock_hz())   # deprecated alias of module_clock_hz()
+print(microSDexp.read_clock())          # (year, month, day, hour, minute, second)
+print(microSDexp.pin_mode(5))           # PA5 mode 0..4, or 0xFF if absent
+print(microSDexp.pin_modes())           # {"PA5": 0, ..., "PA4": None}
+print(microSDexp.volume_name())         # volume label, "" when unset
 print(microSDexp.temperature_k())       # whole kelvin; 0xFFFF on error
 print(microSDexp.adc_pa5())             # raw ADC; 0xFFFF on error/unavailable
 
@@ -164,7 +169,7 @@ print(info.mounted, info.fat_type, info.sector_count, info.sck_hz)
 before writing, or to drive your own logic. The module also NACKs card commands
 while no card is inserted.
 
-`card_info().fat_type` uses SdFat values: `0` unmounted, `12`/`16`/`32` for
+`card_info().fat_type` uses filesystem type values: `0` unmounted, `12`/`16`/`32` for
 FAT12/16/32, `64` for exFAT. `sck_hz` is the negotiated card SPI clock — the best
 predictor of throughput. `MICROSDEXP_FAT_*` constants are exported for
 comparisons. `temperature_k()` returns whole kelvin (2-byte LE, rounded to integer K),
@@ -221,7 +226,7 @@ program with `bitbang_buffer()` and run it with
 ### Housekeeping and errors
 
 ```python
-microSDexp.set_clock_time(2026, 11, 18, 12, 0, 0)
+microSDexp.set_clock(2026, 11, 18, 12, 0, 0)   # software RTC date/time, see below
 microSDexp.reboot()
 microSDexp.format(0)                    # DESTRUCTIVE; 0 = automatic, 1 = force FAT
 
@@ -236,8 +241,9 @@ microSDexp.clear_error()              # start a fresh error window
 `last_error` is the result of the *most recent* call and may be overwritten by
 internal calls (for example, a `list_dir()` drain). Use `sticky_error` for the
 first failure since `clear_error()` when you need an error that internal traffic
-cannot hide. `version()` returns `""` with `INVALID` when the banner cannot be
-parsed in the available data.
+cannot hide. `version()` returns `""` with `INVALID` when the banner response
+is empty or incomplete; the getters (`module_clock_hz`, `pin_mode(s)`,
+`volume_name`, `read_clock`) likewise report `INVALID` on a short frame.
 
 | Value | `MicroSDExpError` | Meaning |
 |---|---|---|
@@ -250,6 +256,25 @@ parsed in the available data.
 | 6 | `INVALID` | Bad argument |
 | 7 | `OVERFLOW` | Module buffers full |
 | 8 | `TIMEOUT` | Operation timed out |
+
+### Software RTC date/time
+
+The module keeps a software RTC used for FAT file timestamps (CMD `0x0E`); it
+keeps advancing once set and returns to the boot default
+`2026-11-01 00:00:00` after a reset. Set a realistic value once at startup if
+you care about file timestamps:
+
+```python
+microSDexp.set_clock(2026, 11, 22, 14, 30, 0)   # y, mo, d, h, mi, s
+print(microSDexp.read_clock())                   # (2026, 11, 22, 14, 30, 0)
+```
+
+On the wire the value is six bytes `[year-2000, month, day, hour, minute,
+second]`; `set_clock()` converts the year for you. Fields are checked locally
+(year 2000–2255, month 1–12, day 1–31, hour 0–23, minute/second 0–59):
+an invalid field sets `INVALID` with no I²C traffic. `read_clock()` returns
+the tuple, or `None` with `INVALID` on a short frame. `set_clock_time()` is
+kept as a deprecated alias of `set_clock()`. See `examples/set_clock.py`.
 
 ---
 
@@ -289,6 +314,7 @@ parsed in the available data.
 | `exhaustive.py` | Full command-table test (destructive) |
 | `abrupt_recovery.py` | Recover from mid-write power loss |
 | `diagnostics.py` | One-page health report |
+| `set_clock.py` | Set the software RTC date/time for correct FAT file timestamps |
 | `nonblocking_write.py` | Non-blocking submit/poll write |
 | `sensor_ring_logger.py` | 500 Hz sampling with an SRAM ring buffer |
 | `config_save_load.py` | Checked queries and staged settings updates |
@@ -323,14 +349,14 @@ and its workaround, see
 ## Blocking behavior (important)
 
 Most high-level methods are **synchronous**: they poll the module's STATUS
-frame in a `delay()` loop until the operation completes or a timeout expires.
-They do not sleep the whole time (the I²C bus stays responsive at the protocol
-level), but your sketch/application **is blocked** for the duration. Plan for
-this with watchdogs, real-time loops, cooperative schedulers and ESP32 tasks.
+frame in a short sleep/poll loop until the operation completes or a timeout
+expires. They do not sleep the whole time (the I²C bus stays responsive at the
+protocol level), but your application **is blocked** for the duration. Plan for
+this with real-time loops, cooperative schedulers and ESP32 tasks.
 
 Timeouts scale up on slow buses (`base × 100000 / I2C_Hz`, floor `base`, 2× below
 50 kHz) and are **capped at 120 s** by the host. `format()` is the exception: it
-uses an unscaled 300 s budget. The ESP32 gateway's `cardinfo` shows the
+uses an unscaled 300 s budget. The module's diagnostics report shows the
 configured bus clock.
 
 | Method | Typical wait | Worst case |
@@ -347,11 +373,13 @@ configured bus clock.
 | `close()` | sync + one op wait | ~45 s typical, up to two capped waits |
 | `format()` | destructive, long | 300 s (unscaled; not subject to the 120 s cap) |
 | `mkdir/rmdir/remove/exists/is_directory/file_size/version/firmware_banner/card_info/list_dir` | one op wait | 15 s, up to 120 s cap |
+| `module_clock_hz()` / `firmware_clock_hz()` / `pin_mode(s)()` / `volume_name()` / `set_clock()` / `read_clock()` | one I²C transaction | no wait loops |
 | `bitbang_*()` / `show_neopixels()` / `save_pin_mode()` | one I²C transaction | module-side execution is not awaited |
-| `diagnostics()` | a few STATUS reads | no wait loops |
+| `diagnostics()` | a few I²C reads | no wait loops |
 
-Feed any hardware watchdog around `format()` and the open/write/sync/close
-group. If you cannot afford to block, use the non-blocking API below (no feature flag needed).
+If your board has a hardware reset timer, service it around `format()` and the
+open/write/sync/close group. If you cannot afford to block, use the
+non-blocking API below (no feature flag needed).
 
 ## Checked queries (return semantics)
 
@@ -383,14 +411,25 @@ print(microSDexp.diagnostics())
 I2C microSD Expansion
 ---------------------
 Module detected:   yes
-Firmware version:  <version>
+Current Date/Time: 2026-11-01 00:00:00
 Protocol version:  2
+Firmware version:  v1.0.0
+I2C microSD Expansion
+Copyright (C) 2026 syntax1269@gmail.com
 SD card detected:  yes
 Filesystem:        FAT32
+Volume Name:       MYCARD
 Capacity:          3810.0 MiB / 3.72 GiB
 Free space:        3801.9 MiB / 3.71 GiB
 I2C address:       0x6E
 I2C speed:         400 kHz (configured)
+Module Clock:      20000000 Hz
+PIN PA5:           DIGITAL_OUTPUT
+PIN PB2:           DIGITAL_OUTPUT
+PIN PB3:           DIGITAL_OUTPUT
+PIN PA0:           absent
+PIN PA1:           absent
+PIN PA4:           absent
 Communication:     OK
 ```
 

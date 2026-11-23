@@ -2,6 +2,45 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [Unreleased]
+
+### Added
+
+- New wire commands in `protocol`: `MICROSDEXP_CMD_MODULE_CLOCK` (`0x1B`),
+  `MICROSDEXP_CMD_PIN_MODE_READ` (`0x1E`) and `MICROSDEXP_CMD_VOLUME_NAME`
+  (`0x1F`).
+- Host getters `module_clock_hz()` (measured CPU clock in Hz),
+  `pin_mode(pin_id)` (0..4, or `0xFF` when the pin is absent), `pin_modes()`
+  (all six pins in one 0x1E read, `None` for absent) and `volume_name()`
+  (NUL-terminated label, `""` when unset). Each sets `INVALID` on a short
+  frame.
+- Software RTC support on CMD `0x0E`, now named `MICROSDEXP_CMD_CLOCK` (the
+  old `MICROSDEXP_CMD_CLOCK_SET` remains an alias): reads return the same six
+  bytes `[year-2000, month, day, hour, minute, second]` written — a software
+  RTC used for FAT file timestamps (boot default `2026-11-01 00:00:00`; it
+  keeps advancing once set).
+- `set_clock(year, month, day, hour, minute, second)` converts the year to
+  `year-2000`, range-checks all fields locally (`INVALID`, no bus traffic) and
+  returns `True` on ACK. `read_clock()` returns the 6-field tuple or `None`
+  with `INVALID` on a short frame. `set_clock_time()` is kept as a deprecated
+  alias. Added `examples/set_clock.py`.
+
+### Changed
+
+- **`version()` now returns the whole 3-line firmware banner** from CMD_VERSION
+  (`v1.0.0` / `I2C microSD Expansion` / `Copyright (C) 2026 …`), keeping the
+  internal newlines and dropping NUL padding. An empty or incomplete banner
+  sets `INVALID`. `firmware_banner()` is unchanged.
+- `firmware_clock_hz()` is now a deprecated alias of `module_clock_hz()` — the
+  banner no longer carries the clock on its first line.
+- `diagnostics()` now prints the banner on separate rows with no extra prefix
+  and adds `Volume Name`, `Module Clock` and one `PIN <name>` row per expansion
+  pin, in a fixed field order. `last_error` is still preserved. It also adds
+  `Current Date/Time: YYYY-MM-DD HH:MM:SS` (`n/a` on failure) immediately after
+  the `Module detected:` row; no other row or ordering changed.
+- Mock, local tests, `exhaustive.py` and all docs updated for the new banner
+  and commands, including 0x0E read/write and the new diagnostics row.
+
 ## [1.0.9] - 2026-11-20
 
 ### Added (expansion pins)
@@ -64,7 +103,7 @@ All notable changes to the CircuitPython host library are documented here.
 
 - Documented blocking behavior and worst-case timeouts for every high-level
   method in README and RTD docs. The Python ports remain synchronous; use a
-  worker thread/task if your application cannot block.
+  background thread/task if your application cannot block.
 
 ## [1.0.5] - 2026-11-19
 
@@ -84,8 +123,8 @@ All notable changes to the CircuitPython host library are documented here.
 - **Sticky error API.** `sticky_error` reports the first failure since
   `clear_error()`; `last_error` keeps its per-call semantics. Internal calls can
   no longer hide a real fault from a caller that checks the sticky value.
-- **Version parse signal.** `version()` now sets `INVALID` when no dotted token
-  can be parsed from the answered banner.
+- **Banner validation.** `version()` now sets `INVALID` when the answered
+  banner is empty or incomplete.
 
 ## [1.0.3] - 2026-11-18
 
@@ -111,10 +150,10 @@ All notable changes to the CircuitPython host library are documented here.
 
 ### Fixed
 
-- **`version()` against the multi-line banner.** CMD `0x0F` answers with a 112-byte
-  banner whose first line is the measured clock. `version()` now scans the banner
-  for a dotted version token (a dotted version token verified) and falls back to the legacy
-  short answer. Added `firmware_banner()` and `firmware_clock_hz()`.
+- **`version()` against the multi-line banner.** CMD `0x0F` answers with a
+  112-byte, three-line banner. `version()` now returns the full banner and
+  sets `INVALID` on an incomplete answer. Added `firmware_banner()` and
+  `firmware_clock_hz()`.
 - **`format()` timing.** Now waits on a dedicated 300 s budget instead of the
   15 s operation timeout.
 
