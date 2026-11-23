@@ -72,7 +72,7 @@ Import the IDs from `i2c_microsd_module.protocol` as `MICROSDEXP_PIN_PA5`,
 
 ## Before you start
 
-Format the card as FAT16/FAT32 (not exFAT), verify the module answers at `0x6E`
+If the card is unformatted or came as exFAT (common above 32 GB), call `format()` once from your sketch — the module rebuilds the FAT in place, with no PC. Then verify the module answers at `0x6E`
 with an I²C scanner, and check `version()` / `card_info()` from code before
 writing anything. See [Expansion Pins](../wiki/Expansion-Pins.md) for raw pin
 commands.

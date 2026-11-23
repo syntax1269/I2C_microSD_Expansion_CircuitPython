@@ -36,7 +36,7 @@ bytes are committed to the card.
 ## Requirements
 
 - A CircuitPython board with an I²C bus (`busio.I2C`).
-- An I²C microSD Expansion module with a FAT16/FAT32-formatted microSD card.
+- An I²C microSD Expansion module with a microSD card (FAT16/FAT32, or an exFAT card the module can format in place — no PC needed).
 - `microSDexp.version()` at startup confirms the module is answering.
 
 ---
@@ -330,7 +330,7 @@ Each example is a standalone program — copy it to `CIRCUITPY` as `code.py`.
 | Symptom | Likely cause | Fix |
 |---|---|---|
 | `begin()` returns False | Wrong pins, no common GND, mixed power | Check the bus; common GND; one supply only |
-| Card not mounted | exFAT or unformatted card | Reformat FAT16/FAT32 |
+| Card not mounted | exFAT or unformatted card | Call `format()` once — the module rebuilds the FAT in place; no PC needed |
 | `NO_CARD` | No card inserted | Insert a card; `card_present()` reports the state |
 | `TIMEOUT` | Bus too slow | Lower the frequency; timeouts scale with the clock |
 | Short reads / NACKs on a Raspberry Pi (Pi 4 or earlier) | Broadcom BSC silicon bug with clock stretching | Add `dtoverlay=i2c-gpio` to `/boot/config.txt`, or use a Pi 5 |
