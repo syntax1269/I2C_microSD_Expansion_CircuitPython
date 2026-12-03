@@ -11,7 +11,7 @@ on its own.
 
 This is the **CircuitPython port**. The same API and the same `microSDexp`
 instance name are available in the
-[Arduino](https://github.com/syntax1269/I2C-microSD-Expansion)
+[Arduino](https://github.com/syntax1269/I2C-microSD-Expansion_Arduino)
 and [Qwiic Python](https://github.com/syntax1269/I2C_microSD_Expansion_Qwiic_Py)
 ports.
 
