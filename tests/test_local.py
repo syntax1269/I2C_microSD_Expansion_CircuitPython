@@ -165,6 +165,29 @@ def test_timeout_scaling():
     print("test_timeout_scaling PASS")
 
 
+class _BusWithFrequency:
+    """Minimal stand-in for the busio.I2C ``frequency`` property."""
+
+    def __init__(self, hz):
+        self.frequency = hz
+
+
+def test_scl_hz_follows_bus():
+    # No scl_hz: the timeout clock follows the bus, so changing the bus
+    # frequency at runtime cannot leave a stale per-module value behind.
+    dev = MockI2CDevice()
+    dev._i2c = _BusWithFrequency(100000)
+    b = I2CmicroSD(dev)
+    assert b.scl_hz == 100000
+    assert b.scale_timeout(15000) == 15000
+    dev._i2c.frequency = 25000
+    assert b.scl_hz == 25000
+    assert b.scale_timeout(15000) == 60000
+    # An explicit override is still honoured (hosts whose bus cannot report).
+    assert I2CmicroSD(dev, scl_hz=400000).scl_hz == 400000
+    print("test_scl_hz_follows_bus PASS")
+
+
 def test_read_eof():
     b = make_microSDexp()
     assert b.begin()
@@ -355,7 +378,7 @@ def test_zero_length_and_chunk_boundaries():
 def test_chaotic_sequence():
     """500 seeded calls in random order: no exceptions, consistent error state.
 
-    This is a host-side state-machine fuzz (the desktop mock has no MCU to
+    This is a host-side state-machine fuzz (the desktop mock has no hardware to
     flood). Every call must either succeed or report an error through
     last_error/last_ok; nothing may raise or leave the two out of sync.
     """
@@ -412,6 +435,22 @@ def test_chaotic_sequence():
     print("test_chaotic_sequence PASS")
 
 
+def test_one_shot_file_helpers():
+    """write_*/append_* commit and leave no open file behind."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+
+    assert b.write_text("T.TXT", "hello")
+    assert not b._file_open
+    assert b.append_text("T.TXT", " more")
+    assert not b._file_open
+    assert b.write_file("B.BIN", bytes([1, 2, 3]))
+    assert not b._file_open
+    assert b.append_file("B.BIN", bytes([4, 5]))
+    assert not b._file_open
+    print("test_one_shot_file_helpers PASS")
+
+
 def test_extra_user_pins():
     """PA0/PA1/PA4 are addressable through the generic pin API."""
     b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
@@ -422,9 +461,12 @@ def test_extra_user_pins():
     assert not b.set_pin_mode(protocol.MICROSDEXP_PIN_PA0, 1)  # no PWM
     assert b.write_pin(protocol.MICROSDEXP_PIN_PA0, 1)
 
-    # PA1: digital + PWM.
+    # PA1: digital + PWM. The duty byte must reach the wire unchanged.
     assert b.set_pin_mode(protocol.MICROSDEXP_PIN_PA1, 1)
-    assert b.write_pin(protocol.MICROSDEXP_PIN_PA1, 128)
+    assert b.pwm_write(protocol.MICROSDEXP_PIN_PA1, 128)
+    assert b._device.control_values[protocol.MICROSDEXP_CMD_PA1_CONTROL] == 128
+    assert b.write_pin(protocol.MICROSDEXP_PIN_PA1, 200)
+    assert b._device.control_values[protocol.MICROSDEXP_CMD_PA1_CONTROL] == 200
 
     # PA4: digital + PWM + ADC (AIN24).
     assert b.set_pin_mode(protocol.MICROSDEXP_PIN_PA4, 4)
@@ -613,7 +655,7 @@ def test_diagnostics_layout():
         "Capacity:          4096.0 MiB / 4.00 GiB",
         "Free space:        2048.0 MiB / 2.00 GiB",
         "I2C address:       0x6E",
-        "I2C speed:         400 kHz (configured)",
+        "I2C speed:         400 kHz (bus)",
         "Module Clock:      20000000 Hz",
         "PIN PA5:           DIGITAL_OUTPUT",
         "PIN PB2:           DIGITAL_OUTPUT",
@@ -653,6 +695,7 @@ if __name__ == "__main__":
     test_pins_and_bitbang()
     test_save_pin_mode_on_command_only()
     test_timeout_scaling()
+    test_scl_hz_follows_bus()
     test_read_eof()
     test_bitbang_workspace_bounds()
     test_sticky_error()
@@ -662,6 +705,7 @@ if __name__ == "__main__":
     test_zero_length_and_chunk_boundaries()
     test_chaotic_sequence()
     test_extra_user_pins()
+    test_one_shot_file_helpers()
     test_module_clock()
     test_clock()
     test_diagnostics_clock_na()

@@ -60,6 +60,37 @@ class MicroSDExpError:
     OVERFLOW = 7
     TIMEOUT = 8
     NO_CARD = 9
+    UNSUPPORTED = 10  # module does not implement the command (older module)
+
+
+def _caps_crc16(data):
+    """CRC-16/CCITT-FALSE over capability frame bytes 0..29."""
+    crc = 0xFFFF
+    for byte in data:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = ((crc << 1) ^ 0x1021) & 0xFFFF if crc & 0x8000 else (crc << 1) & 0xFFFF
+    return crc
+
+
+class Capabilities:
+    """Parsed capability frame; fields come from bytes 0..29."""
+
+    def __init__(self, b):
+        self.rev = b[0]
+        self.fw_major = b[1]
+        self.fw_minor = b[2]
+        self.fw_patch = b[3]
+        self.features_a = b[4] | (b[5] << 8) | (b[6] << 16) | (b[7] << 24)
+        self.features_b = b[8] | (b[9] << 8) | (b[10] << 16) | (b[11] << 24)
+        self.max_path = b[12] | (b[13] << 8)
+        self.rx_block_bytes = b[14] | (b[15] << 8)
+        self.tx_block_bytes = b[16] | (b[17] << 8)
+        self.expansion_pin_count = b[18]
+        self.card_detect_present = b[19]
+        self.max_open_files = b[20]
+        self.current_storage_mode = b[21]
+        self.max_file_name = b[22]
 
 
 class _ErrorSlot:
@@ -194,6 +225,12 @@ _PIN_MODE_LABELS = (
     "INPUT_PULLUP",
     "ANALOG_INPUT",
 )
+# PWM-capable pins. PA0 is digital-only; PB3 is threshold-only (documented).
+_PWM_PINS = frozenset((
+    protocol.MICROSDEXP_PIN_PA5, protocol.MICROSDEXP_PIN_PB2,
+    protocol.MICROSDEXP_PIN_PB3, protocol.MICROSDEXP_PIN_PA1,
+    protocol.MICROSDEXP_PIN_PA4,
+))
 _PIN_ABSENT = 0xFF
 
 
@@ -216,12 +253,15 @@ class I2CmicroSD:
     # last_error is a descriptor so internal calls cannot erase a real fault.
     _last_error = _ErrorSlot()
 
-    def __init__(self, i2c_device, scl_hz=400000, poll_ms=10, flow_poll_ms=2, address=config.DEFAULT_ADDRESS):
+    def __init__(self, i2c_device, scl_hz=None, poll_ms=10, flow_poll_ms=2, address=config.DEFAULT_ADDRESS):
         """
         :param i2c_device: ``busio.I2C`` bus (wrapped automatically) or an
             ``adafruit_bus_device.i2c_device.I2CDevice`` for this module.
-        :param scl_hz: configured I2C clock (for timeout scaling only —
-            the bus carries its own frequency).
+            The bus clock belongs to the controller; the library never sets
+            it and reads ``bus.frequency`` when it is available.
+        :param scl_hz: optional override for timeout scaling. Leave it out to
+            follow the bus's current frequency; pass a value only when the
+            bus cannot report it or you need to model a different rate.
         :param poll_ms: STATUS poll pause.
         :param flow_poll_ms: rxFree re-check while write-blocked.
         :param address: 7-bit module address (used only when wrapping a bus).
@@ -244,10 +284,13 @@ class I2CmicroSD:
             self._bus = i2c_device
             self._device = _dev_mod.I2CDevice(i2c_device, address, probe=False)
         self._device_address = address
-        self._scl_hz = scl_hz
+        self._scl_hz = int(scl_hz) if scl_hz else 0
+        self._scl_hz_explicit = bool(scl_hz)
         self._poll_ms = poll_ms
         self._flow_poll_ms = flow_poll_ms
         self._read_chunk = config.READ_CHUNK_BYTES
+        self._caps = None
+        self._caps_ok = False
         self._last_error = MicroSDExpError.OK
         self._file_open = False
         self._async_pending = False
@@ -275,7 +318,17 @@ class I2CmicroSD:
 
     @property
     def scl_hz(self):
-        return self._scl_hz
+        """Bus clock in Hz, read from the controller unless explicitly set."""
+        if self._scl_hz_explicit:
+            return self._scl_hz
+        if self._bus is not None:
+            try:
+                freq = getattr(self._bus, "frequency", None)
+                if freq is not None:
+                    return int(freq() if callable(freq) else freq)
+            except Exception:
+                pass
+        return config.DEFAULT_SCL_HZ
 
     @property
     def last_error(self):
@@ -321,12 +374,13 @@ class I2CmicroSD:
 
     def scale_timeout(self, base_ms):
         """base * 100000/scl_hz, >= base, >= 2x below 50 kHz, cap 120 s."""
-        if self._scl_hz == 0:
+        scl_hz = self.scl_hz
+        if scl_hz == 0:
             return base_ms
-        scaled = base_ms * 100000 // self._scl_hz
+        scaled = base_ms * 100000 // scl_hz
         if scaled < base_ms:
             scaled = base_ms
-        if self._scl_hz < 50000:
+        if scl_hz < 50000:
             dbl = base_ms * 2
             if scaled < dbl:
                 scaled = dbl
@@ -456,9 +510,12 @@ class I2CmicroSD:
         ACK of any module rev 2 STATUS.
         """
         self.reset_async_state()  # a re-begin follows a power cycle / reconnect
+        self._caps_ok = False     # a power cycle invalidates the cache
         st = self.read_status()
         if st is not None:
             self._last_error = MicroSDExpError.OK
+            self._query_capabilities()  # NACK on old firmware is non-fatal
+            self.clear_error()  # the optional probe must not leave a sticky error
             return True
         # Try alternate addresses 0x6A-0x6F (recreate device; CP I2CDevice
         # address is immutable, so mutate is not possible).
@@ -469,10 +526,44 @@ class I2CmicroSD:
             self.set_address(addr)
             if self.read_status() is not None:
                 self._last_error = MicroSDExpError.OK
+                self._query_capabilities()  # NACK on old firmware is non-fatal
+                self.clear_error()  # the optional probe must not leave a sticky error
                 return True
         self.set_address(saved)
         self._last_error = MicroSDExpError.NO_MODULE
         return False
+
+    def _query_capabilities(self):
+        """Read and validate the 32-byte capability frame; cache it on success."""
+        buf = bytearray(32)
+        n = self._write_then_read(
+            bytes([protocol.MICROSDEXP_CMD_CAPABILITIES]), 32, buf)
+        if n < 32:
+            self._last_error = MicroSDExpError.UNSUPPORTED
+            return False
+        crc = _caps_crc16(buf[:30])
+        wire_crc = buf[30] | (buf[31] << 8)
+        if buf[0] != 2 or crc != wire_crc or buf[21] > 1 or buf[22] == 0:
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        self._caps = Capabilities(buf)
+        self._caps_ok = True
+        self._last_error = MicroSDExpError.OK
+        return True
+
+    def capabilities(self):
+        """Return the cached ``Capabilities``, querying the module if needed."""
+        if not self._caps_ok and not self._query_capabilities():
+            return None
+        return self._caps
+
+    def supports(self, bit):
+        """True if a capability bit is set (bit < 1<<16: bitmap A, else B)."""
+        if not self._caps_ok and not self._query_capabilities():
+            return False
+        if bit < 0x10000:
+            return bool(self._caps.features_a & bit)
+        return bool(self._caps.features_b & (bit >> 16))
 
     # ---- barriers ----
     def _barrier_close_flush(self):
@@ -592,7 +683,7 @@ class I2CmicroSD:
 
         The module answers with a NUL-terminated three-line banner::
 
-            v1.0.0
+            v<version>
             I2C microSD Expansion
             Copyright (C) 2026 syntax1269@gmail.com
 
@@ -616,7 +707,7 @@ class I2CmicroSD:
         NUL padding and trailing whitespace are removed but the banner's
         internal newlines are kept, e.g.::
 
-            v1.0.0
+            v<version>
             I2C microSD Expansion
             Copyright (C) 2026 syntax1269@gmail.com
 
@@ -822,7 +913,7 @@ class I2CmicroSD:
                           "Free space:        n/a"])
 
         lines.append("I2C address:       0x%02X" % self._device_address)
-        lines.append("I2C speed:         %d kHz (configured)" % (self._scl_hz // 1000))
+        lines.append("I2C speed:         %d kHz (bus)" % (self.scl_hz // 1000))
 
         hz = self.module_clock_hz()
         lines.append("Module Clock:      %s" % ("%d Hz" % hz if hz else "n/a"))
@@ -1051,12 +1142,28 @@ class I2CmicroSD:
         return self._write(bytes([protocol.MICROSDEXP_CMD_SAVEEEPROM]))
 
     def write_pin(self, pin, value):
-        """Drive an output-mode expansion pin high (1) or low (0)."""
+        """Drive an output-mode expansion pin.
+
+        In digital mode zero is low and any nonzero value is high. In PWM mode
+        the same byte is the duty; prefer :meth:`pwm_write` for that.
+        """
         cmd = _PIN_CONTROL_CMD.get(pin)
         if cmd is None:
             self._last_error = MicroSDExpError.INVALID
             return False
-        return self._write(bytes([cmd, 1 if value else 0]))
+        return self._write(bytes([cmd, value & 0xFF]))
+
+    def pwm_write(self, pin, duty):
+        """Set PWM duty 0..255 on a pin already in PWM mode.
+
+        PA0 has no PWM; PB3 is threshold-only. PA5, PB2, PA1 and PA4 give
+        true timer PWM when present on your board variant.
+        """
+        if pin not in _PWM_PINS or not (0 <= duty <= 255):
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        cmd = _PIN_CONTROL_CMD[pin]
+        return self._write(bytes([cmd, duty]))
 
     def bitbang_set_mode(self, pin):
         """Select the bit-bang engine's data pin (PA5 / PB2 / PB3).
@@ -1340,8 +1447,9 @@ class I2CmicroSD:
 
     # ---- async file core ----
     def open_append(self, path):
-        """Legacy append (0x04). No module OPEN now — each write() is one
-        atomic APPEND transaction (0x01 + 0x04 + payload)."""
+        """Legacy append (0x04). No module OPEN: each 64 B chunk of write()
+        becomes one APPEND transaction (0x01 + 0x04 + payload), committed
+        before the next chunk. A multi-chunk write is not transactional."""
         if not self.valid_path(path):
             return False
         self._append_path = path
@@ -1455,7 +1563,7 @@ class I2CmicroSD:
         return off
 
     def _push_write_block(self, chunk):
-        max_attempts = 1200 if 0 < self._scl_hz < 50000 else 400
+        max_attempts = 1200 if 0 < self.scl_hz < 50000 else 400
         for _attempt in range(max_attempts):
             st = self.read_status()
             if st is None:
@@ -1572,6 +1680,40 @@ class I2CmicroSD:
             return False
         self._last_error = MicroSDExpError.OK
         return ok
+
+    # ---- One-shot file helpers -----------------------------------------------
+    def write_file(self, path, data):
+        """Create/truncate, write, commit and close in one call."""
+        if not self.open_write(path):
+            return False
+        data = bytes(bytearray(data)) if data else b""
+        if data and self.write(data) != len(data):
+            self.close()
+            return False
+        return self.close()
+
+    def write_text(self, path, text):
+        """One-shot write of a string (no length argument)."""
+        return self.write_file(path, text.encode("utf-8") if isinstance(text, str) else bytes(text))
+
+    def append_file(self, path, data):
+        """Append bytes in 64 B committed chunks.
+
+        Each chunk is committed and closed independently, so no ``close()``
+        is needed. This is not a transaction for the whole buffer: a failure
+        part-way leaves the earlier chunks in the file and returns ``False``.
+        """
+        if not self.open_append(path):
+            return False
+        data = bytes(bytearray(data)) if data else b""
+        if data and self.write(data) != len(data):
+            self.close()
+            return False
+        return self.close()
+
+    def append_text(self, path, text):
+        """One-shot append of a string (no length argument)."""
+        return self.append_file(path, text.encode("utf-8") if isinstance(text, str) else bytes(text))
 
     # ---- File-style helpers (mirror C++ openFile) ----
     def open(self, path, mode="r"):

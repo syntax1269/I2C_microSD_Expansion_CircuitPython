@@ -29,21 +29,24 @@ import board, busio
 # Boards that expose named SCL/SDA
 i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)
 
-# ESP32-S3 Super Mini: IO1 = SCL, IO2 = SDA
+# ESP32-S3: IO1 = SCL, IO2 = SDA
 i2c = busio.I2C(board.IO1, board.IO2, frequency=400000)
 
 # RP2040: GP1 = SCL, GP0 = SDA
 i2c = busio.I2C(board.GP1, board.GP0, frequency=1000000)
 ```
 
-Then create the library object with the same bus frequency:
+Then create the library object on that bus:
 
 ```python
 from i2c_microsd_module import I2CmicroSD
-microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
+microSDexp = I2CmicroSD(i2c, address=0x6E)
 ```
 
-`scl_hz` is used for timeout scaling; keep it equal to the bus frequency.
+The clock is a property of the controller, not of the module: the library never
+changes it and reads `i2c.frequency` for timeout scaling. Set the speed on
+`busio.I2C(...)` once; every module instance on the bus uses the same value.
+Pass `scl_hz=` only when the bus cannot report its frequency.
 
 ## Raspberry Pi hosts (clock stretching)
 

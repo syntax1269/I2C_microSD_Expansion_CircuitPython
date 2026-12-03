@@ -1,19 +1,58 @@
 # Examples
 
-Each file is a standalone CircuitPython program. Copy one to `CIRCUITPY` as
-`code.py` (and reset the board to run it).
+Every file here is a complete, standalone CircuitPython program. Copy one to
+your `CIRCUITPY` drive as `code.py`, reset the board, and watch the serial
+console. The commented source is meant to be read: each example explains not
+just what it calls, but why, and which mistake it is avoiding.
 
-| Example | Shows |
-|---|---|
-| `basic_readwrite.py` | 64 KB round trip with CRC32 verification |
-| `append_and_list.py` | Append writes, directory listing, queries |
-| `simpletest.py` | Probe, version, card info, temperature |
-| `neopixel_blit.py` | WS2812B strip via the bit-bang engine |
-| `bitbang_script.py` | Token scripts for timed pin edges |
-| `sweep.py` | Throughput at 100 kHz / 400 kHz / 1 MHz |
-| `exhaustive.py` | Full command-table test (destructive to the card) |
-| `abrupt_recovery.py` | Recover from a mid-write power loss |
-| `set_clock.py` | Set the software RTC date/time for correct FAT file timestamps |
+## Before you start
 
-Edit the I²C pin selection near the top of an example to match your board; the
-comments list common choices (board.SCL/SDA, ESP32-S3 IO1/IO2, RP2040 GP1/GP0).
+1. Copy the `i2c_microsd_module/` folder into `lib/` on `CIRCUITPY`.
+2. Wire the module: **SDA → SDA, SCL → SCL, GND → GND, 3.3 V or 5 V → power**
+   (one supply only, never both).
+3. Open a serial console (Mu, `mpremote`, or `screen`) at 115200 baud.
+4. If your board does not define `board.SCL` / `board.SDA`, edit the two pin
+   names at the top of the example — nothing else needs to change.
+
+## Suggested order
+
+| # | Example | What it teaches |
+|---|---|---|
+| 1 | `quickstart.py` | The whole file life cycle: open, write, close, read |
+| 2 | `simpletest.py` | How to tell whether the module and card are healthy |
+| 3 | `one_shot_files.py` | `write_text()` / `append_text()` for one-call logging |
+| 4 | `basic_readwrite.py` | Streaming 64 KB and verifying it with CRC32 |
+| 5 | `append_and_list.py` | Append handles, directory listing, quick queries |
+| 6 | `set_clock.py` | Correct FAT timestamps for the files you create |
+| 7 | `config_save_load.py` | Checked queries and a crash-safe settings update |
+| 8 | `diagnostics.py` | The one-page report to attach to a support request |
+| 9 | `nonblocking_write.py` | Writing without ever blocking your main loop |
+| 10 | `sensor_ring_logger.py` | 500 Hz logging through a RAM ring buffer |
+| 11 | `abrupt_recovery.py` | What happens when the host stops mid-transfer |
+| 12 | `neopixel_blit.py` | A WS2812B strip driven by the module |
+| 13 | `bitbang_script.py` | Timed pin edges produced by the module itself |
+| 14 | `pwm_fade.py` | PWM dimming from a spare expansion pin |
+| 15 | `threshold_bitbang_alert.py` | A sensor threshold triggers a local alarm |
+| 16 | `dual_module_mirror.py` | Two modules on one bus, with failover |
+| 17 | `sweep.py` | What your wiring sustains at 100 kHz / 400 kHz / 1 MHz |
+| 18 | `exhaustive.py` | The full command-table acceptance test |
+
+## Which file API should I use?
+
+* **One small file, or a row per event** — `write_text()`, `append_text()`,
+  `append_file()`. One call, already committed and closed.
+* **A stream of data** — `open()` + `write()` + `close()`, as in
+  `basic_readwrite.py`. Faster because the file stays open.
+* **A main loop that must not block** — the submit/poll API in
+  `nonblocking_write.py`, optionally behind a ring buffer as in
+  `sensor_ring_logger.py`.
+
+## Notes
+
+* The examples create their own scratch files and most remove them again; the
+  card is not touched in any other way.
+* `exhaustive.py` is the exception: its FORMAT step is destructive and is
+  skipped unless you set `WIPE_CARD = True` in the file.
+* Nothing in these examples depends on a particular board, module revision or
+  firmware version. If a result looks wrong, run `diagnostics.py` first — the
+  banner it prints identifies the module better than any version number.

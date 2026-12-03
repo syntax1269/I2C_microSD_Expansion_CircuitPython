@@ -61,6 +61,7 @@ class MockI2CDevice:
         self._pa0_mode = 0xFF
         self._pa1_mode = 0xFF
         self._pa4_mode = 0xFF
+        self.control_values = {}  # control command -> last raw byte
         # EEPROM: only set once an explicit save command has been received.
         self._eeprom_saved = False
         # Bit-bang engine state (256 B workspace, buffered-length mark).
@@ -178,6 +179,7 @@ class MockI2CDevice:
                     protocol.MICROSDEXP_CMD_PA4_CONTROL: getattr(self, "_pa4_mode", 0)}[cmd]
             if mode >= 2:
                 raise OSError(3, "NACK control in input mode")
+            self.control_values[cmd] = data[0] if data else 0
             return
         if cmd == protocol.MICROSDEXP_CMD_I2C_SET_ADDR:
             if not data or data[0] not in (0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F):

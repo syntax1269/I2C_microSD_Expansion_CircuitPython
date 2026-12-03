@@ -2,17 +2,21 @@
 
 All classes are importable from `i2c_microsd_module`.
 
-## `I2CmicroSD(i2c, address=0x6E, scl_hz=400000, poll_ms=10, flow_poll_ms=2)`
+## `I2CmicroSD(i2c, address=0x6E, scl_hz=None, poll_ms=10, flow_poll_ms=2)`
 
-Create a module instance on a `busio.I2C` bus you own. `I2CmicroSD.from_bus(i2c,
-address=0x6E, **kw)` is an equivalent builder.
+Create a module instance on a `busio.I2C` bus you own. The bus clock belongs to
+the controller: the library never sets it and reads `i2c.frequency` for timeout
+scaling, so several instances cannot disagree about the rate. Pass `scl_hz=`
+only to override hosts whose bus cannot report its frequency.
+`I2CmicroSD.from_bus(i2c, address=0x6E, **kw)` is an equivalent builder.
 
 | Member | Description |
 |---|---|
 | `begin()` | Probe the module; `True` when it answers |
+| `scl_hz` | Bus clock in Hz (read from the controller unless overridden) |
 | `set_address(addr)` | Point the object at another module address (no bus traffic) |
 | `set_poll_interval(ms)` | STATUS poll pause while waiting (default 10 ms) |
-| `set_read_chunk_bytes(n)` / `read_chunk_bytes` | Bytes per READ drain (default 128) |
+| `set_read_chunk_bytes(n)` / `read_chunk_bytes` | Bytes per READ drain (default 256; falls back to 128 on hosts with smaller transactions) |
 | `version()` | Full 3-line firmware banner (CMD 0x0F); `""` on bad frame |
 | `firmware_banner()` | Same CMD 0x0F answer |
 | `module_clock_hz()` | Measured CPU clock in Hz (CMD 0x1B); 0 on error |
@@ -44,12 +48,28 @@ address=0x6E, **kw)` is an equivalent builder.
 `list_dir(path, max_entries=64)` → list of `DirEntry(is_dir, name, size)`;
 `mkdir`, `rmdir`, `remove`, `exists`, `file_size`, `is_directory`.
 
+### One-shot file helpers
+
+`write_text(path, text)` / `write_file(path, data)` create or truncate, write,
+wait for commit and close in one call. `append_text(path, text)` /
+`append_file(path, data)` append in 64 B chunks; each chunk is committed and
+closed on the module before the next starts, so no `close()` is needed. That is
+**not** a transaction for the whole call: a multi-chunk append that fails leaves
+the earlier chunks in the file and returns `False`. Keep one record within a
+chunk, or add a length/checksum and validate on read. The text forms take a
+string and need no length argument. Use the streaming API for large files.
+
 ### Pins and bit-bang
 
-`set_pin_mode(pin, mode)` (`0` = output), `pin_mode(pin_id)` / `pin_modes()` (read current modes), `write_pin(pin, value)`,
+`set_pin_mode(pin, mode)` (`0` = output, `1` = PWM),
+`pin_mode(pin_id)` / `pin_modes()` (read current modes), `write_pin(pin, value)`,
+`pwm_write(pin, duty)` (`0..255`, after selecting mode `1`),
 `save_pin_mode()`, `bitbang_set_mode(pin)`, `bitbang_buffer(offset, data,
 length=None)`, `bitbang_execute(profile)`, `bitbang_clear()`,
 `show_neopixels(pin, grb, pixel_count=None)`.
+
+PA0 is digital-only; PB3 is a threshold output rather than true PWM. PA1 and
+PA4 support true PWM when they are present on your board variant.
 
 ### Housekeeping
 

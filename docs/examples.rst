@@ -1,106 +1,188 @@
 Examples
 ########
 
-Each example is standalone: copy it to the ``CIRCUITPY`` drive as ``code.py``
-and reset the board. Edit the I²C pin selection near the top to match your
-board.
+Every example is a standalone CircuitPython program. Copy it to the
+``CIRCUITPY`` drive as ``code.py``, reset the board, and edit the two I²C pin
+names at the top if your board does not define ``board.SCL`` / ``board.SDA``.
+
+The suggested order is the order below: start with the two files that prove
+the module works, then follow the task you actually need.
 
 Quick start
 -----------
 
-Write a file and read it back — the shortest working program.
+The complete file life cycle in the fewest lines: open, write, close, then
+open, read, close.
 
 .. literalinclude:: ../examples/quickstart.py
     :caption: examples/quickstart.py
     :linenos:
 
-Simple test
------------
+Is the module healthy?
+----------------------
 
-Probe the module and print STATUS, version and card information.
+A read-only health check: STATUS, identification banner, card snapshot and
+die temperature. Run this first when something does not work.
 
 .. literalinclude:: ../examples/simpletest.py
     :caption: examples/simpletest.py
     :linenos:
 
-Basic read/write
-----------------
+One-shot writes and appends
+---------------------------
 
-64 KB round trip with CRC32 verification.
+``write_text()`` / ``append_text()`` create, write, commit and close in one
+call — the shortest path for a small file or a log row per event.
+
+.. literalinclude:: ../examples/one_shot_files.py
+    :caption: examples/one_shot_files.py
+    :linenos:
+
+A verified round trip
+---------------------
+
+64 KB out and back, compared byte for byte and checksummed with CRC32. This
+is the example to run after changing wiring or a card.
 
 .. literalinclude:: ../examples/basic_readwrite.py
     :caption: examples/basic_readwrite.py
     :linenos:
 
-Append and list
----------------
+Append, list and query
+----------------------
 
-Append writes, directory listing and file queries.
+Append handles, directory listing and the query calls, including the checked
+variants that separate "not found" from "the bus failed".
 
 .. literalinclude:: ../examples/append_and_list.py
     :caption: examples/append_and_list.py
     :linenos:
 
-NeoPixel blit
--------------
-
-Drive a WS2812B strip through the module's bit-bang engine.
-
-.. literalinclude:: ../examples/neopixel_blit.py
-    :caption: examples/neopixel_blit.py
-    :linenos:
-
-Bit-bang script
+File timestamps
 ---------------
 
-Token programs for timed pin edges.
+Set the module's software clock once at startup so files carry a realistic
+date and time.
 
-.. literalinclude:: ../examples/bitbang_script.py
-    :caption: examples/bitbang_script.py
+.. literalinclude:: ../examples/set_clock.py
+    :caption: examples/set_clock.py
     :linenos:
 
-Ring-buffer data logger
------------------------
+Settings that survive a crash
+-----------------------------
 
-500 Hz sampling into a 512-byte ring, drained with ``write_now()``.
-
-.. literalinclude:: ../examples/sensor_ring_logger.py
-    :caption: examples/sensor_ring_logger.py
-    :linenos:
-
-Persistent config manager
--------------------------
-
-Checked queries, a checksummed config file and a staged update.
+A staged, checksummed configuration update: an interrupted write is detected on
+the next boot and falls back to defaults instead of trusting a partial file.
 
 .. literalinclude:: ../examples/config_save_load.py
     :caption: examples/config_save_load.py
     :linenos:
 
-Dual-module mirror / failover
------------------------------
+Health report
+-------------
 
-Two modules on one bus, with ``sticky_error`` failover.
+The one-page diagnostics report to capture when asking for support.
 
-.. literalinclude:: ../examples/dual_module_mirror.py
-    :caption: examples/dual_module_mirror.py
+.. literalinclude:: ../examples/diagnostics.py
+    :caption: examples/diagnostics.py
     :linenos:
 
-Sensor alert with module-side strobe
-------------------------------------
+Non-blocking writes
+-------------------
 
-CSV logging plus a timed bit-bang script the module plays on PB2.
+The submit/poll API: open, push and close without ever waiting for the card.
+
+.. literalinclude:: ../examples/nonblocking_write.py
+    :caption: examples/nonblocking_write.py
+    :linenos:
+
+High-rate logging
+-----------------
+
+500 Hz sampling into a RAM ring buffer, drained with ``write_now()``, so an
+SD-card pause never delays the sampler.
+
+.. literalinclude:: ../examples/sensor_ring_logger.py
+    :caption: examples/sensor_ring_logger.py
+    :linenos:
+
+Recovery after a host crash
+---------------------------
+
+Two deliberate seven-second silences show that the module closes an abandoned
+file and keeps the committed prefix. A final phase verifies directory/FAT
+metadata after recovery; it is a committed-data check, not a power-failure
+transaction guarantee.
+
+.. literalinclude:: ../examples/abrupt_recovery.py
+    :caption: examples/abrupt_recovery.py
+    :linenos:
+
+WS2812B output
+--------------
+
+Push a colour frame to a NeoPixel-compatible strip through the module's
+bit-bang engine — no LED library and no host-side timing.
+
+.. literalinclude:: ../examples/neopixel_blit.py
+    :caption: examples/neopixel_blit.py
+    :linenos:
+
+Timed pin scripts
+-----------------
+
+Load a token script and let the module produce the edges with microsecond
+timing while the host does something else.
+
+.. literalinclude:: ../examples/bitbang_script.py
+    :caption: examples/bitbang_script.py
+    :linenos:
+
+PWM output
+----------
+
+Dim an LED from an expansion pin using the module's own timer.
+
+.. literalinclude:: ../examples/pwm_fade.py
+    :caption: examples/pwm_fade.py
+    :linenos:
+
+Sensor threshold alarm
+----------------------
+
+CSV logging plus a module-side strobe that fires when an analog input crosses
+a threshold.
 
 .. literalinclude:: ../examples/threshold_bitbang_alert.py
     :caption: examples/threshold_bitbang_alert.py
     :linenos:
 
-Set the software RTC date/time
-------------------------------
+Two modules, one bus
+--------------------
 
-Set the RTC used for FAT file timestamps at startup, then read it back and
-print a health report.
+Mirror every record to a second card and keep logging when the first module
+stops answering.
 
-.. literalinclude:: ../examples/set_clock.py
-    :caption: examples/set_clock.py
+.. literalinclude:: ../examples/dual_module_mirror.py
+    :caption: examples/dual_module_mirror.py
+    :linenos:
+
+Throughput sweep
+----------------
+
+The same verified round trip at 100 kHz, 400 kHz and 1 MHz, so you can see
+what your wiring sustains.
+
+.. literalinclude:: ../examples/sweep.py
+    :caption: examples/sweep.py
+    :linenos:
+
+Command-table acceptance test
+-----------------------------
+
+Every public command, one PASS/FAIL line each. The FORMAT step is destructive
+and is skipped unless ``WIPE_CARD`` is set to ``True`` in the file.
+
+.. literalinclude:: ../examples/exhaustive.py
+    :caption: examples/exhaustive.py
     :linenos:

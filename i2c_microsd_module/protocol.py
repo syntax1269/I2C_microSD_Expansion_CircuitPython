@@ -49,6 +49,10 @@ MICROSDEXP_CMD_PA1_CONTROL = 0x36
 MICROSDEXP_CMD_PA4_SET_MODE = 0x37
 MICROSDEXP_CMD_PA4_CONTROL = 0x38
 
+# Pin modes accepted by SET_MODE / reported by PIN_MODE_READ (0x1E).
+MICROSDEXP_PIN_MODE_DIGITAL_OUTPUT = 0
+MICROSDEXP_PIN_MODE_PWM_OUTPUT = 1
+
 # ---- Async protocol (rev 2) ----
 MICROSDEXP_CMD_STATUS = 0x20  # read: 12-byte status frame
 MICROSDEXP_CMD_OPEN_WRITE = 0x21  # write: filename bytes; STOP enqueues OPEN (RDWR, truncate)
@@ -64,6 +68,7 @@ MICROSDEXP_CMD_BITBANG_EXECUTE = 0x2D
 MICROSDEXP_CMD_BITBANG_CLEAR = 0x2E
 MICROSDEXP_CMD_REBOOT = 0x2F  # write: reboot module
 MICROSDEXP_CMD_CARD_PRESENT = 0x39  # read: 1 byte, 1 = card inserted
+MICROSDEXP_CMD_CAPABILITIES = 0x45  # read: 32-byte capability frame
 
 # ---- Module expansion pin IDs (bit-bang and pin control) ----
 MICROSDEXP_PIN_PA0 = 0

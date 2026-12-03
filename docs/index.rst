@@ -15,7 +15,7 @@ Your application owns the I²C bus.
    from i2c_microsd_module import I2CmicroSD
 
    i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)
-   microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
+   microSDexp = I2CmicroSD(i2c, address=0x6E)
 
    if not microSDexp.begin():
        raise SystemExit("microSD expansion not found")
@@ -29,18 +29,18 @@ Your application owns the I²C bus.
 Requirements
 ------------
 
-* A CircuitPython board with an ``busio.I2C`` bus.
+* A CircuitPython board with a ``busio.I2C`` bus.
 * An I²C microSD Expansion module with a FAT16/FAT32 card.
 * Protocol revision 2 for files, pins/bit-bang, the 3-line identification
   banner (``microSDexp.version()``), the measured CPU clock
-  (``module_clock_hz()``), pin-mode readback (``pin_mode(s)()``), the volume
+  (``module_clock_hz()``), pin-mode readback (``pin_mode()`` / ``pin_modes()``), the volume
   label (``volume_name()``) and the software RTC date/time (``read_clock()``).
 
 Installation
 ------------
 
-Copy ``lib/i2c_microsd_module/`` from the CircuitPython library bundle onto the
-``CIRCUITPY`` drive. On a Blinka host, install from PyPI::
+Copy the ``i2c_microsd_module`` folder into ``lib/`` on the ``CIRCUITPY``
+drive (the CircuitPython library bundle ships it under ``lib/``). On a Blinka host, install from PyPI::
 
     pip install i2c-microsd-expansion-circuitpython
 
@@ -121,7 +121,7 @@ and ESP32 tasks.
 Timeouts scale up on slow buses and are capped at 120 s by the host.
 ``begin()`` takes ~1.5 s; ``open_write()``/``open_read()`` may retry up to six
 times; ``write()``/``read()``/``sync()``/``close()`` can each wait tens of
-seconds; ``format()`` is destructive and can take minutes (per-wait cap 120 s).
+seconds; ``format()`` is destructive and can take minutes (its own unscaled 300 s budget).
 ``bitbang*()``/``show_neopixels()``/``save_pin_mode()``/``diagnostics()`` only do a
 bounded number of I²C transactions.
 
@@ -131,7 +131,7 @@ Non-blocking API
 If your application cannot block, use the submit/poll API: ``begin_open_write``,
 ``begin_open_read``, ``begin_close``, ``begin_format`` and ``begin_query`` submit
 a command without waiting; :meth:`~i2c_microsd_module.I2CmicroSD.poll_op` or
-:meth:`~qwiic_sd_expansion_py.QwiicSDExpansion.poll_op` performs one STATUS read
+:meth:`~i2c_microsd_module.I2CmicroSD.poll_op` performs one STATUS read
 and returns ``ASYNC_BUSY``, ``ASYNC_OK`` or a module error. ``write_now`` and
 ``read_now`` move only what fits right now (zero/empty means "try again"), and
 ``committed_bytes`` reports the commit counter. Only one operation may be

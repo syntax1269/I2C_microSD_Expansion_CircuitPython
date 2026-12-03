@@ -5,15 +5,18 @@
 The [I²C microSD Expansion](https://github.com/syntax1269/I2C-microSD-Expansion) module owns
 the SD card and the FAT filesystem. Your CircuitPython code talks to it over I²C:
 open a file, write bytes, read them back, list directories — with no FAT stack, SD
-driver, or level shifter in your code. The module also exposes three expansion
-pins and a bit-bang engine that can drive WS2812B strips or run timed pin scripts
+driver, or level shifter in your code. The module also exposes spare expansion pins
+and a bit-bang engine that can drive WS2812B strips or run timed pin scripts
 on its own.
 
 This is the **CircuitPython port**. The same API and the same `microSDexp`
 instance name are available in the
 [Arduino](https://github.com/syntax1269/I2C-microSD-Expansion_Arduino)
 and [Qwiic Python](https://github.com/syntax1269/I2C_microSD_Expansion_Qwiic_Py)
-ports.
+ports. The [MicroPython](https://github.com/syntax1269/I2C_microSD_Expansion_MicroPython),
+[ESP-IDF](https://github.com/syntax1269/I2C_microSD_Expansion_ESP-IDF) and
+[Zephyr](https://github.com/syntax1269/I2C_microSD_Expansion_Zephyr) ports
+expose the same wire protocol.
 
 ---
 
@@ -28,8 +31,13 @@ ports.
 | Long filenames | LFN code size | Works out of the box (259-char paths) |
 | WS2812B strip | LED library + PIO/RMT + pins | `microSDexp.show_neopixels(pin, grb, count)` |
 
-One file can be open at a time. `close()` and `sync()` return only after the
-bytes are committed to the card.
+One file can be open per module at a time. `close()` and `sync()` are a
+committed-data barrier: they return after the module reports the bytes written
+to the card, so a clean restart sees them. They are **not** a power-failure
+transaction guarantee — the card may still be finishing internal flash work, and
+a cut during a directory or FAT metadata update can damage the filesystem. Use
+the staged, checksummed pattern in `config_save_load.py` for settings that must
+survive an unclean cut.
 
 ---
 
@@ -87,9 +95,9 @@ import busio
 from i2c_microsd_module import I2CmicroSD
 
 # Use the SCL/SDA pins for your board, e.g. board.IO1/board.IO2 on
-# an ESP32-S3 Super Mini, or board.GP1/board.GP0 on RP2040.
+# an ESP32-S3, or board.GP1/board.GP0 on RP2040.
 i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)
-microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
+microSDexp = I2CmicroSD(i2c, address=0x6E)
 
 if not microSDexp.begin():
     raise SystemExit("microSD expansion not found")
@@ -102,13 +110,39 @@ with microSDexp.open("HELLO.TXT", "r") as f:
 ```
 
 The default address is `0x6E`; bus speeds of 100 kHz, 400 kHz, and 1 MHz are
-supported. `I2CmicroSD.from_bus(i2c, address=0x6E)` is a convenience builder.
+supported. The bus clock is the controller's, so the library never changes it:
+it reads `i2c.frequency` for timeout scaling. Set the speed on `busio.I2C(...)`
+once; every instance on that bus then scales from the same value. Pass
+`scl_hz=` only when the bus cannot report its frequency or you deliberately
+need to model a different rate.
+
+`I2CmicroSD.from_bus(i2c, address=0x6E)` is a convenience builder.
 
 ---
 
 ## Using the library
 
 ### Files
+
+For a single string or buffer, use the one-shot helpers — they open, write,
+wait for commit and close for you:
+
+```python
+microSDexp.write_text("data.log", "a,b,c\n")      # create/truncate
+microSDexp.append_text("log.csv", "1,2,3\n")      # per-chunk commit
+microSDexp.append_file("raw.bin", bytes([1, 2, 3]))
+```
+
+Append durability is per chunk, not per call. Each 64 B chunk is sent as its
+own APPEND operation and is committed on the module before the next one
+starts, so append mode needs no `close()`. A call that spans several chunks is
+**not transactional**: if the bus, card or power fails part-way,
+`append_file()` returns `False` and the chunks already committed stay in the
+file. Treat the result as a valid prefix, not an all-or-nothing write. Keep one
+record within one chunk, or add a length/checksum and validate on read (see
+`config_save_load.py`).
+
+For streaming, use the file object or the explicit API:
 
 ```python
 # Write / append / read
@@ -129,8 +163,9 @@ microSDexp.open_append("log.csv")
 ```
 
 `write()` flow-paces automatically; `read()` returns `b""` at EOF. The file object
-is a context manager, so `with` closes it (and commits writes) for you. The
-`MicroSDExpFile` instance exposes its owner as `f.microSDexp`.
+is a context manager, so `with` closes it (and commits writes) for you. An
+append handle needs no `close()` — the module commits and closes each chunk.
+The `MicroSDExpFile` instance exposes its owner as `f.microSDexp`.
 
 ### Directories and queries
 
@@ -185,17 +220,25 @@ from i2c_microsd_module import protocol
 microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, 0)   # mode 0 = digital output
 microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 1)      # level 1 = high
 microSDexp.write_pin(protocol.MICROSDEXP_PIN_PB2, 0)      # level 0 = low
+
+# PWM: select mode 1 on a PWM-capable pin, then send duty 0..255
+microSDexp.set_pin_mode(protocol.MICROSDEXP_PIN_PA5,
+                        protocol.MICROSDEXP_PIN_MODE_PWM_OUTPUT)
+microSDexp.pwm_write(protocol.MICROSDEXP_PIN_PA5, 128)     # ~50% duty
 adc = microSDexp.adc_pa5()                                # PA5 ADC
 ```
 
 Pin IDs `MICROSDEXP_PIN_PA0` (0), `PA1` (1) and `PA4` (4) join PA5/PB2/PB3;
 `adc_pin(pin)` reads PA5 or PA4. PA0 is digital-only, PA1 adds PWM, PA4 adds
-ADC. ID `7` is reserved.
+ADC. ID `7` is reserved. PA5, PB2, PA1 and PA4 produce real PWM; PB3 is a
+threshold output (0..127 LOW, 128..255 HIGH). PA1 and PA4 give true PWM
+when they are present on your board variant.
 
-The mode/level literals come from the module protocol (there are no named aliases):
-`0` in `set_pin_mode` = digital output; `write_pin(..., 0)` = low,
-`write_pin(..., 1)` = high (any nonzero value means high); `format(0)` = automatic,
-`format(1)` = force FAT rebuild.
+The mode/level literals also have named constants in `protocol`:
+`MICROSDEXP_PIN_MODE_DIGITAL_OUTPUT` (`0`) and
+`MICROSDEXP_PIN_MODE_PWM_OUTPUT` (`1`); `write_pin(..., 0)` = low, any nonzero
+= high (or that duty in PWM mode); `format(0)` = automatic, `format(1)` = force
+FAT rebuild.
 
 Pin modes apply in RAM only; persist them (and the I²C address) once when final:
 
@@ -305,14 +348,16 @@ kept as a deprecated alias of `set_clock()`. See `examples/set_clock.py`.
 | Example | Shows |
 |---|---|
 | `quickstart.py` | Write a file and read it back — start here |
+| `one_shot_files.py` | `write_text` / `append_text` without open/close |
 | `basic_readwrite.py` | 64 KB round trip with CRC32 |
 | `append_and_list.py` | Append writes, directory listing, queries |
 | `simpletest.py` | Probe, version, card info, temperature |
 | `neopixel_blit.py` | WS2812B strip via the bit-bang engine |
 | `bitbang_script.py` | Token scripts for timed pin edges |
 | `sweep.py` | Throughput at 100 kHz / 400 kHz / 1 MHz |
-| `exhaustive.py` | Full command-table test (destructive) |
-| `abrupt_recovery.py` | Recover from mid-write power loss |
+| `exhaustive.py` | Full command-table acceptance test (format step opt-in) |
+| `abrupt_recovery.py` | Recover from mid-transfer aborts, plus a directory/FAT metadata check |
+| `pwm_fade.py` | PWM dimming from an expansion pin |
 | `diagnostics.py` | One-page health report |
 | `set_clock.py` | Set the software RTC date/time for correct FAT file timestamps |
 | `nonblocking_write.py` | Non-blocking submit/poll write |
@@ -413,7 +458,7 @@ I2C microSD Expansion
 Module detected:   yes
 Current Date/Time: 2026-11-01 00:00:00
 Protocol version:  2
-Firmware version:  v1.0.0
+Firmware version:  v<version>
 I2C microSD Expansion
 Copyright (C) 2026 syntax1269@gmail.com
 SD card detected:  yes
@@ -422,7 +467,7 @@ Volume Name:       MYCARD
 Capacity:          3810.0 MiB / 3.72 GiB
 Free space:        3801.9 MiB / 3.71 GiB
 I2C address:       0x6E
-I2C speed:         400 kHz (configured)
+I2C speed:         400 kHz (bus)
 Module Clock:      20000000 Hz
 PIN PA5:           DIGITAL_OUTPUT
 PIN PB2:           DIGITAL_OUTPUT
@@ -444,7 +489,7 @@ If your application cannot block, the submit/poll API performs no sleeps:
 from i2c_microsd_module import I2CmicroSD, AsyncOp, ASYNC_BUSY, ASYNC_OK
 
 i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)
-microSDexp = I2CmicroSD(i2c, address=0x6E, scl_hz=400000)
+microSDexp = I2CmicroSD(i2c, address=0x6E)
 microSDexp.begin()
 
 op = AsyncOp()
@@ -481,6 +526,10 @@ remain available and unchanged. See `nonblocking_write.py`.
 Full API documentation is available at https://i2c-microsd-expansion-circuitpython.readthedocs.io/ and can be built locally with `Sphinx <https://www.sphinx-doc.org/>`_ from `docs/`.
 
 ---
+
+## Ownership
+
+This port is owned and maintained solely by [syntax1269](https://github.com/syntax1269).
 
 ## License
 

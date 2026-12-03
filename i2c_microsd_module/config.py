@@ -10,6 +10,10 @@ below ``base`` (the timeout floor is independent of the I2C clock). Ops below
 
 DEFAULT_ADDRESS = 0x6E
 
+# Bus clock assumed when the host bus does not report its frequency (the
+# library never changes it: the bus belongs to the caller).
+DEFAULT_SCL_HZ = 400000
+
 # Host write chunk size. Module buffers are 128 B; 64 B stays inside every
 # CircuitPython I2C transaction buffer (RP2040/nRF/ESP32-S3).
 CHUNK_BYTES = 64

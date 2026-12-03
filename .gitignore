@@ -1,12 +1,7 @@
-# SPDX-FileCopyrightText: 2026 I2C microSD Expansion contributors
-# SPDX-License-Identifier: MIT
 __pycache__/
-*.py[cod]
-*.egg-info/
-build/
-dist/
-.mypy_cache/
-.pytest_cache/
+*.pyc
+.pio/
 bundles/
-build-*
-_stage/
+docs/_build/
+.pytest_cache/
+.venv/

@@ -2,9 +2,27 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.11] - 2026-11-23
+
+### Added
+
+- **Capability discovery**: `MICROSDEXP_CMD_CAPABILITIES (0x45)`, a
+  `Capabilities` value object exported from the package, `capabilities()` and
+  `supports(bit)`, with CRC-16/CCITT-FALSE validation over frame bytes 0..29.
+  A NACK from older firmware reports `MicroSDExpError.UNSUPPORTED` (10) and is
+  non-fatal in `begin()`.
+
 ## [Unreleased]
 
 ### Added
+
+- **One-shot file helpers**: `write_text()` / `write_file()` create or truncate,
+  write, commit and close in one call; `append_text()` / `append_file()` append
+  atomically (no `close()` needed). Streaming API is unchanged.
+- **`pwm_write(pin, duty)`** — raw duty `0..255` for a pin already in
+  `MICROSDEXP_PIN_MODE_PWM_OUTPUT`. `write_pin()` now passes its value through
+  unchanged instead of coercing it to `0/1`. PA0 is rejected; PB3 is
+  threshold-only. New `examples/pwm_fade.py`.
 
 - New wire commands in `protocol`: `MICROSDEXP_CMD_MODULE_CLOCK` (`0x1B`),
   `MICROSDEXP_CMD_PIN_MODE_READ` (`0x1E`) and `MICROSDEXP_CMD_VOLUME_NAME`
@@ -28,7 +46,7 @@ All notable changes to the CircuitPython host library are documented here.
 ### Changed
 
 - **`version()` now returns the whole 3-line firmware banner** from CMD_VERSION
-  (`v1.0.0` / `I2C microSD Expansion` / `Copyright (C) 2026 …`), keeping the
+  (`v<version>` / `I2C microSD Expansion` / `Copyright (C) 2026 …`), keeping the
   internal newlines and dropping NUL padding. An empty or incomplete banner
   sets `INVALID`. `firmware_banner()` is unchanged.
 - `firmware_clock_hz()` is now a deprecated alias of `module_clock_hz()` — the

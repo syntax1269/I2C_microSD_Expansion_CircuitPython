@@ -1,0 +1,367 @@
+# Wire Protocol Reference
+
+<!-- Authoritative copy. Synced to each port's wiki/Protocol-Reference.md by
+     scripts/sync_protocol.py. Do not edit a port copy directly. -->
+
+**Protocol revision:** 2
+
+This page is the authoritative reference for communicating with the I²C microSD
+Expansion module **directly**, without any host library. Everything here applies
+to every port — Arduino, CircuitPython, Qwiic Python, MicroPython, ESP-IDF and
+Zephyr — because the module speaks one protocol and each library is a
+convenient wrapper around it.
+
+If you are using a library, you can skip this page. If you want to write your own
+driver, this is where to start.
+
+## 1. Bus basics
+
+| Property | Value |
+|---|---|
+| Default I²C address | `0x6E` (7-bit) |
+| Re-addressable range | `0x6A`–`0x6F` (command `0x16`) |
+| I²C speeds | 100 kHz (Sm), 400 kHz (Fm), 1 MHz (Fm+) |
+| Logic levels | 3.3 V and 5 V tolerant on the bus (module has level shifting) |
+| Addressing | 7-bit, standard I²C |
+| Transaction style | One command per transaction |
+
+The module is a **single-master peripheral**: it never clocks the bus on its own.
+Every exchange begins with the master writing a command byte; reads use a
+repeated START after that command byte.
+
+### Transaction notation used in this wiki
+
+```
+W addr [ cmd, payload... ]        write transaction (STOP at end)
+R addr [ cmd ] -> n bytes         write cmd, repeated START, read n bytes
+```
+
+The module uses **standard I²C clock stretching**: it holds SCL low only for the
+few microseconds needed to copy a byte into RAM or stage a response — typically
+**well under ~10 µs per byte**. This is normal, spec-compliant behaviour that
+any I²C master must support. A `FORMAT` is a long *operation*, but it does not
+hold SCL low for its duration; poll STATUS for completion. Host-specific
+caveats are covered in
+[Clock stretching and Raspberry Pi hosts](#clock-stretching-and-raspberry-pi-hosts).
+
+### The two transaction shapes
+
+1. **Command with payload (write).** Master writes the command byte followed by
+   its payload, then STOPs. The module copies the payload into RAM and begins the
+   operation asynchronously. `STOP` is what "publishes" a WRITE block; there is
+   no separate "go" byte.
+2. **Command with response (read).** Master writes only the command byte, issues
+   a **repeated START**, then reads the response bytes. Reads that stream data
+   (STATUS, CARD_INFO, READ_FILE, LIST_DIR, VERSION) are repeated until the
+   module reports completion.
+
+Some commands (pin control, `SAVEEEPROM`, `FORMAT`, `REBOOT`) take no payload and
+are sent as a bare command byte + STOP.
+
+### Clock stretching and Raspberry Pi hosts
+
+The I²C host peripheral in **BCM2835 / BCM2836 / BCM2837 / BCM2711** — the
+Broadcom BSC block used by Raspberry Pi 1, 2, 3, 4 and the matching Compute
+Modules — has a **silicon bug** in its hardware handling of clock stretching.
+A stretching slave such as this module can yield short reads, spurious NACKs
+or timeouts on those hosts, even though it works correctly on other
+controllers. This is a bug in the host silicon, not in the module.
+
+- **Pi 5 / CM5:** no workaround needed. The RP1 southbridge uses **Synopsys
+  DesignWare I²C** controllers, which handle clock stretching correctly.
+- **Pi 4 and earlier:** switch to the bit-banged software I²C bus by adding
+  this line to `/boot/config.txt` (Raspberry Pi OS Bookworm and later:
+  `/boot/firmware/config.txt`), then reboot:
+
+  ```ini
+  dtoverlay=i2c-gpio
+  ```
+
+  The `i2c-gpio` driver is not affected by the Broadcom bug. It uses BCM pins
+  2 (SDA) and 3 (SCL) by default; if the hardware bus is also enabled, either
+  disable it with `dtparam=i2c_arm=off` or move the software bus to other pins.
+  After rebooting, re-scan with `i2cdetect` and point your code at the new
+  `/dev/i2c-N` device.
+
+## 2. Command map
+
+All values are hexadecimal command bytes. "R" means the command is followed by a
+read; "W" means it is followed by a payload write.
+
+### Legacy file family (simple, one-shot)
+
+| Cmd | Name | Dir | Payload / response |
+|---|---|---|---|
+| `0x01` | `FILENAME` | W | Filename bytes; STOP stores the path |
+| `0x02` | `WRITE_FILE` | W | Payload; create/overwrite, write, close in one op |
+| `0x03` | `READ_FILE` | R | Opens the stored path and streams bytes via TX buffers |
+| `0x04` | `APPEND_FILE` | W | Payload; append, write, close in one op |
+| `0x05` | `FILE_SIZE` | R | Size (4 B LE) latched in `STATUS.result` |
+| `0x06` | `FILE_EXISTS` | R | `1` = exists, `0` = not found, in `STATUS.result` |
+| `0x07` | `IS_DIRECTORY` | R | `1` = directory, `0` = file, in `STATUS.result` |
+| `0x08` | `LIST_DIR` | R | Entry stream (see §6) |
+| `0x09` | `MAKE_DIR` | W | Create directory at stored path |
+| `0x0A` | `REMOVE_DIR` | W | Remove empty directory |
+| `0x0B` | `REMOVE_FILE` | W | Delete file at stored path |
+| `0x0E` | `CLOCK` (legacy `CLOCK_SET`) | R/W | W: 6 bytes `[year-2000, M, D, h, m, s]`, STOP applies; R: the same 6 bytes (see §7) |
+| `0x0F` | `VERSION` | R | 3-line NUL-terminated banner, no clock (see §7) |
+
+`0x0C` and `0x0D` are unused.
+
+### Expansion pins and housekeeping
+
+| Cmd | Name | Dir | Payload / response |
+|---|---|---|---|
+| `0x10` | `PA5_SET_MODE` | W | 1 B mode (`0` = digital output) |
+| `0x11` | `PA5_CONTROL` | W | Mode-dependent control value |
+| `0x12` | `PB2_SET_MODE` | W | 1 B mode |
+| `0x13` | `PB2_CONTROL` | W | Mode-dependent control value |
+| `0x14` | `PB3_SET_MODE` | W | 1 B mode |
+| `0x15` | `PB3_CONTROL` | W | Mode-dependent control value |
+| `0x16` | `I2C_SET_ADDR` | W | 1 B new address (`0x6A`–`0x6F`) |
+| `0x17` | `TEMP_READ` | R | 2-byte integer Kelvin (LE), rounded to whole K |
+| `0x18` | `ADC_READ_PA5` | R | 12-bit ADC word |
+| `0x19` | `ADC_READ_PB3` | R | Always `0xFF` — PB3 has no ADC on this part |
+| `0x1A` | `SAVEEEPROM` | W | No payload; persist pin modes + I²C address |
+| `0x1B` | `MODULE_CLOCK` | R | 4-byte LE measured CPU Hz (see §7) |
+| `0x1C` | `PIN_STATE_READ` | R | Mask: PA5 = bit 0, PB2 = bit 1, PB3 = bit 2, PA4 = bit 3, PA0 = bit 4, PA1 = bit 5 |
+| `0x1E` | `PIN_MODE_READ` | R | 6 bytes: PA5, PB2, PB3, PA0, PA1, PA4; mode 0..4, `0xFF` = absent (see §7) |
+| `0x1F` | `VOLUME_NAME` | R | 16-byte NUL-terminated FAT volume label (see §7) |
+
+### Expansion pins
+
+The module breaks out six user pins. The first three keep their command bytes;
+PA0, PA1 and PA4 add dedicated pairs, plus an ADC read for PA4.
+
+| Cmd | Name | Dir | Payload / response |
+|---|---|---|---|
+| `0x32` / `0x33` | `PA0_SET_MODE` / `PA0_CONTROL` | W | 1 B mode / level — digital only |
+| `0x34` | `ADC_READ_PA4` | R | 12-bit ADC word (PA4 / AIN24); `0xFFFF` on error |
+| `0x35` / `0x36` | `PA1_SET_MODE` / `PA1_CONTROL` | W | 1 B mode / level — digital + PWM |
+| `0x37` / `0x38` | `PA4_SET_MODE` / `PA4_CONTROL` | W | 1 B mode / level — digital + PWM + ADC |
+
+Logical pin IDs are `PA0 = 0`, `PA1 = 1`, `PA4 = 4`, `PA5 = 5`,
+`PB2 = 2`, `PB3 = 3`. ID `7` is reserved. PA0 is digital-only, PA1 adds PWM,
+and PA4 adds PWM and ADC.
+
+### Asynchronous (streaming) protocol, revision 2
+
+| Cmd | Name | Dir | Payload / response |
+|---|---|---|---|
+| `0x20` | `STATUS` | R | 12-byte status frame (see §3) |
+| `0x21` | `OPEN_WRITE` | W | Filename bytes; create/truncate, open for write |
+| `0x22` | `WRITE` | W | Payload block → module RX buffers |
+| `0x23` | `READ` | W / R | Write: request block; read: drain one TX chunk |
+| `0x24` | `CLOSE_FLUSH` | W | No payload; flush + close the open file |
+| `0x25` | `OPEN_READ` | W | Filename bytes; open for reading |
+| `0x28` | `FORMAT` | W | 1 B mode (`0` = auto, `1` = force FAT) — destructive |
+| `0x29` | `CARD_INFO` | R | 24-byte card/volume snapshot (see §5) |
+| `0x2F` | `REBOOT` | W | No payload; reboot the module |
+| `0x39` | `CARD_PRESENT` | R | 1 byte: `1` while a card is inserted, `0` otherwise |
+
+### Bit-bang engine
+
+| Cmd | Name | Dir | Payload |
+|---|---|---|---|
+| `0x2B` | `BITBANG_SET_MODE` | W | 1 B pin ID: PA5 = `5`, PB2 = `2`, PB3 = `3` |
+| `0x2C` | `BITBANG_BUFFER` | W | `[offL, offH, len, ...data]` into the 256 B workspace |
+| `0x2D` | `BITBANG_EXECUTE` | W | 1 B profile: `1` = NeoPixel, `2` = script |
+| `0x2E` | `BITBANG_CLEAR` | W | No payload; zero workspace + length mark |
+
+Pin IDs are the **module port numbers** (`PA5 = 5`, `PB2 = 2`, `PB3 = 3`), not the
+connector pin positions. `BITBANG_SET_MODE` selects the data pin but does **not**
+set its direction — use the `SET_MODE` commands (`0x10`/`0x12`/`0x14`) with mode
+`0` for that.
+
+## 3. STATUS frame (the heartbeat of every operation)
+
+`R addr [0x20] -> 12 bytes`, little-endian multi-byte fields:
+
+| Offset | Size | Field | Meaning |
+|---|---|---|---|
+| 0 | 1 | `rev` | Protocol revision (`2` for rev 2) |
+| 1 | 1 | `state` | One of `MICROSDEXP_ST_*` (below) |
+| 2 | 1 | `opDone` | Sequence number of the last completed operation |
+| 3 | 1 | `error` | One of `MICROSDEXP_ERR_*` (below) |
+| 4 | 2 | `rxFree` | Free bytes in the RX buffer (LE) |
+| 6 | 2 | `txAvail` | Staged bytes waiting in the TX buffer (LE) |
+| 8 | 4 | `result` | Latched result (LE); sticky until the next op |
+
+### `state` values
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `IDLE` | No active storage operation |
+| 1 | `ACCEPTED` | Request/payload safely copied into RAM |
+| 2 | `BUSY_RX` | RX buffers occupied, being consumed |
+| 3 | `BUSY_SD` | The module is servicing the SD card / SPI |
+| 4 | `TX_READY` | Response bytes staged for the master |
+| 5 | `COMPLETE` | Last operation finished successfully |
+| 6 | `ERROR` | Last operation failed (see `error`) |
+| 7 | `OVERFLOW` | RX buffering exceeded; accepted bytes preserved |
+
+### `error` values
+
+| Value | Name | Meaning |
+|---|---|---|
+| 0 | `NONE` | No error |
+| 1 | `NO_FILE` | Read/write with no file open |
+| 2 | `OPEN` | OPEN failed (invalid path) |
+| 3 | `CARD` | Filesystem/card failure |
+| 4 | `QUEUE` | Request queue full; request rejected |
+| 5 | `INVALID` | Malformed request |
+| 6 | `OVERFLOW` | RX buffers full; bytes were NACKed |
+
+### `opDone` and `result` — the two rules that matter most
+
+> **1. ACK ≠ committed.** An ACK on a WRITE means "copied into RAM", never "on
+> the card". Before submitting an operation, read `STATUS.opDone` and remember
+> it. Then poll STATUS until `opDone` advances (it is an 8-bit counter that
+> wraps). Only then did the operation actually finish.
+>
+> **2. `result` is a sticky latch.** Queries (`FILE_SIZE`, `FILE_EXISTS`,
+> `IS_DIRECTORY`) and the write-commit counter report through `STATUS.result`.
+> Read it *after* the op completes; it holds until the next operation starts.
+> For a write, `result` is the cumulative byte count committed to the card —
+> wait until `result >= baseline + bytes_written` before declaring success.
+
+Those two rules are the complete completion algorithm: wait for `opDone` to
+advance, then read `result`.
+
+## 4. Little-endian convention
+
+Every multi-byte field on the wire is **little-endian**: low byte first. For
+example, a file size of `0x00000400` (1024) appears as `00 04 00 00`.
+
+## 5. CARD_INFO frame
+
+`R addr [0x29] -> 24 bytes`, all little-endian:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 1 | `mounted` — `1` = card mounted |
+| 1 | 1 | `fat_type` — `0` unmounted, `12`/`16`/`32` FAT12/16/32, `64` exFAT |
+| 2 | 1 | `card_type` — card class (SDSC, SDHC, …) |
+| 3 | 1 | reserved (`0`) |
+| 4 | 4 | `sector_count` |
+| 8 | 4 | `free_clusters` |
+| 12 | 2 | `err_code` |
+| 14 | 2 | `err_data` |
+| 16 | 4 | `cluster_count` |
+| 20 | 4 | `sck_hz` — negotiated card SPI clock in Hz |
+
+`sck_hz` is the single best predictor of throughput: cards that negotiate
+10 MHz reach roughly 30–33 KiB/s at a 1 MHz I²C bus, while cards limited to
+1 MHz sit near 18 KiB/s. Check it before assuming the bus is the bottleneck.
+
+## 6. Stream formats
+
+### Directory listing (`LIST_DIR`, `0x08`)
+
+After the op completes, drain the TX buffer. Each entry is:
+
+```
+'F' or 'D'   (1 byte: file or directory)
+name         (NUL-terminated string)
+size         (4 bytes LE; 0 for directories)
+```
+
+The stream ends with a single `0xFF` byte. An empty directory produces just
+`0xFF`. A missing path or a file used as a directory produces `ERROR` with no
+stream at all.
+
+### File read stream (`READ_FILE` `0x03` / `READ` `0x23`)
+
+Bytes are staged in two staggered 128-byte TX buffers. Request up to 256 bytes
+per drain (the module can stage that much across both buffers), then poll STATUS
+and keep draining while `state == TX_READY` / `txAvail > 0`. The stream ends when
+`state == COMPLETE` (EOF) or `ERROR`.
+
+## 7. Identification, date/time, clock and pin-mode reads
+
+### VERSION (`0x0F`) — firmware banner
+
+`R addr [0x0F] -> up to 112 bytes`
+
+The module answers with a fixed 112-byte, NUL-terminated buffer holding a
+**3-line banner with no clock**:
+
+```
+v<version>
+I2C microSD Expansion
+Copyright (C) 2026 syntax1269@gmail.com
+```
+
+Read up to the first NUL, strip trailing whitespace and keep the internal
+newlines. There is no clock line and no token to scan for: the whole banner is
+the answer. Each host library exposes it through its version or information
+call.
+
+### CLOCK (`0x0E`) — software RTC date/time / RTC
+
+`W addr [0x0E] [year-2000, month, day, hour, minute, second]` (6 bytes, STOP
+applies) \
+`R addr [0x0E] -> the SAME 6 bytes`
+
+This is **a software RTC used for FAT file timestamps; it keeps advancing once
+set**. Set it at startup (from an RTC, NTP or the host clock). On boot the module
+defaults to `2026-11-01 00:00:00`, i.e. `[26, 11, 1, 0, 0, 0]` on the wire. The
+year byte is an offset from 2000, so the representable range is 2000–2255.
+Reading returns the same six bytes in the same order.
+
+The command is bidirectional. Host libraries validate the fields locally,
+convert the full year to `year - 2000`, and reject out-of-range values without
+bus traffic. A read helper returns the six fields; a short reply is an invalid
+frame.
+
+### MODULE_CLOCK (`0x1B`)
+
+`R addr [0x1B] -> 4 bytes` little-endian measured CPU frequency in Hz, e.g.
+`20000000`. The clock used to be the first line of the banner; it now has its
+own command. This is the measured CPU frequency, not the calendar RTC.
+
+### PIN_MODE_READ (`0x1E`)
+
+`R addr [0x1E] -> 6 bytes`, one byte per pin in this exact order:
+
+| Byte | Pin | Logical pin ID |
+|---|---|---|
+| 0 | PA5 | `5` |
+| 1 | PB2 | `2` |
+| 2 | PB3 | `3` |
+| 3 | PA0 | `0` |
+| 4 | PA1 | `1` |
+| 5 | PA4 | `4` |
+
+Each byte holds the configured mode: `0` DIGITAL_OUTPUT, `1` PWM_OUTPUT,
+`2` DIGITAL_INPUT, `3` INPUT_PULLUP, `4` ANALOG_INPUT. `0xFF` means the pin is
+**not present on the board**. Host libraries expose either a single-pin query or
+a six-byte read; absent pins still read as `0xFF`.
+
+### VOLUME_NAME (`0x1F`)
+
+`R addr [0x1F] -> 16 bytes`, a NUL-terminated FAT volume label (11 characters
+max). An all-zero buffer means no label.
+
+## 8. Timeout scaling
+
+The module's operation timeout scales with the I²C clock:
+
+```
+timeout = base * 100000 / scl_hz
+```
+
+but is **never shorter than `base`** (processing time does not track the bus clock).
+Below 50 kHz the timeouts are doubled; the ceiling is 120 s. `FORMAT` is the
+exception and uses its own 300 s budget. Note that per NXP UM10204 the "Standard
+mode" range starts at 0 Hz and I²C uses static logic — arbitrarily low clocks are
+valid and do not lose data. (The spec calls ≤100 kHz "Sm", never "Low-Speed".)
+
+## 9. Paths
+
+Paths are passed to the module's filesystem layer: case-insensitive 8.3 comparison,
+`/` separator, `DIR/FILE` and `/DIR` treated equivalently, a trailing `/` means
+a directory, and long filenames up to 259 characters. Validate path length in
+the host before sending; overlong paths are rejected before any I²C traffic.
+
+
