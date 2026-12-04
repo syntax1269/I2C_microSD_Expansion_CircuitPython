@@ -1,7 +1,7 @@
 # Wire Protocol Reference
 
-<!-- Authoritative copy. Synced to each port's wiki/Protocol-Reference.md by
-     scripts/sync_protocol.py. Do not edit a port copy directly. -->
+<!-- Authoritative protocol reference. Each host library includes a copy in its
+     wiki/Protocol-Reference.md. -->
 
 **Protocol revision:** 2
 
