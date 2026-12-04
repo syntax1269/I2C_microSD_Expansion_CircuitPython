@@ -2,26 +2,21 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
-## [1.0.12] - 2026-12-04
+## [1.0.13] - 2026-12-04
 
-### Fixed
+### Release
 
-- **CircuitPython 9.x build**: `CardInfo.__repr__` concatenated two adjacent
-  f-strings, a form MicroPython's `mpy-cross` rejects, so the Community Bundle
-  could not build the `.mpy` bundle. The repr now concatenates with `+`. No API
-  or behaviour change.
+- First PyPI release of the CircuitPython port, published as
+  `i2c-microsd-expansion-circuitpython`.
 
-## [1.0.11] - 2026-11-23
+### Packaging
 
-### Added
-
-- **Capability discovery**: `MICROSDEXP_CMD_CAPABILITIES (0x45)`, a
-  `Capabilities` value object exported from the package, `capabilities()` and
-  `supports(bit)`, with CRC-16/CCITT-FALSE validation over frame bytes 0..29.
-  A NACK from older firmware reports `MicroSDExpError.UNSUPPORTED` (10) and is
-  non-fatal in `begin()`.
-
-## [Unreleased]
+- PyPI-ready metadata: author and maintainer `syntax1269`, project URLs for
+  source, documentation, changelog and the umbrella repo, `requires-python
+  >=3.9` (the SPDX license metadata needs setuptools 77, which requires 3.9),
+  and the production-stable classifier. `MANIFEST.in` ships the docs, examples
+  and tests in the source distribution and keeps repo-only files such as
+  `wiki/` and `.github/` out of it.
 
 ### Added
 
@@ -68,8 +63,24 @@ All notable changes to the CircuitPython host library are documented here.
 - Mock, local tests, `exhaustive.py` and all docs updated for the new banner
   and commands, including 0x0E read/write and the new diagnostics row.
 
-## [1.0.9] - 2026-11-20
+## [1.0.12] - 2026-12-04
+### Fixed
 
+- **CircuitPython 9.x build**: `CardInfo.__repr__` concatenated two adjacent
+  f-strings, a form MicroPython's `mpy-cross` rejects, so the Community Bundle
+  could not build the `.mpy` bundle. The repr now concatenates with `+`. No API
+  or behaviour change.
+
+## [1.0.11] - 2026-11-23
+### Added
+
+- **Capability discovery**: `MICROSDEXP_CMD_CAPABILITIES (0x45)`, a
+  `Capabilities` value object exported from the package, `capabilities()` and
+  `supports(bit)`, with CRC-16/CCITT-FALSE validation over frame bytes 0..29.
+  A NACK from older firmware reports `MicroSDExpError.UNSUPPORTED` (10) and is
+  non-fatal in `begin()`.
+
+## [1.0.9] - 2026-11-20
 ### Added (expansion pins)
 
 - Pin IDs `MICROSDEXP_PIN_PA0` (0), `PA1` (1), `PA4` (4) and reserved `PF7` (7)
@@ -105,7 +116,6 @@ All notable changes to the CircuitPython host library are documented here.
   1/63/64/65/255/256 bytes with 64 B and 16 B chunks.
 
 ## [1.0.8] - 2026-11-19
-
 ### Added
 
 - **Checked query variants**: `exists_checked`, `file_size_checked` and
@@ -114,7 +124,6 @@ All notable changes to the CircuitPython host library are documented here.
   unchanged.
 
 ## [1.0.7] - 2026-11-19
-
 ### Added
 
 - **Non-blocking submit/poll API**: `begin_open_write`, `begin_open_read`,
@@ -125,7 +134,6 @@ All notable changes to the CircuitPython host library are documented here.
 - Example `nonblocking_write.py` and updated README/RTD documentation.
 
 ## [1.0.6] - 2026-11-19
-
 ### Changed
 
 - Documented blocking behavior and worst-case timeouts for every high-level
@@ -133,7 +141,6 @@ All notable changes to the CircuitPython host library are documented here.
   background thread/task if your application cannot block.
 
 ## [1.0.5] - 2026-11-19
-
 ### Added
 
 - **`diagnostics()`** returns a one-page health report (module, firmware and
@@ -144,7 +151,6 @@ All notable changes to the CircuitPython host library are documented here.
 - `examples/diagnostics.py` and an API entry for the new method.
 
 ## [1.0.4] - 2026-11-19
-
 ### Added
 
 - **Sticky error API.** `sticky_error` reports the first failure since
@@ -154,7 +160,6 @@ All notable changes to the CircuitPython host library are documented here.
   banner is empty or incomplete.
 
 ## [1.0.3] - 2026-11-18
-
 ### Fixed
 
 - **Consistent sensor error sentinel.** `temperature_k()` and `adc_pa5()` now
@@ -163,7 +168,6 @@ All notable changes to the CircuitPython host library are documented here.
   valid ADC reading.
 
 ## [1.0.2] - 2026-11-18
-
 ### Fixed
 
 - **`bitbang_buffer()` workspace bounds.** The old guard rejected only
@@ -174,7 +178,6 @@ All notable changes to the CircuitPython host library are documented here.
   `MicroSDExpError.INVALID`.
 
 ## [1.0.1] - 2026-11-18
-
 ### Fixed
 
 - **`version()` against the multi-line banner.** CMD `0x0F` answers with a
@@ -190,7 +193,6 @@ All notable changes to the CircuitPython host library are documented here.
   `MicroSDExpError`, `MicroSDExpFile`, `microSDexp`).
 
 ## [1.0.0] - 2026-11-16
-
 ### Added
 
 - Expansion-pin and bit-bang API (`set_pin_mode`, `write_pin`, `save_pin_mode`,

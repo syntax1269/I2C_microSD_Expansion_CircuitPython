@@ -1,0 +1,18 @@
+include README.md
+include CHANGELOG.md
+include LICENSE
+include requirements.txt
+include optional_requirements.txt
+include pyproject.toml
+recursive-include docs *.py *.rst *.md *.txt
+recursive-include examples *.py *.md
+recursive-include tests *.py
+
+# Repository-only files: not part of the published package.
+prune wiki
+prune .github
+exclude .gitattributes
+exclude .gitignore
+exclude .readthedocs.yaml
+exclude CODE_OF_CONDUCT.md
+global-exclude __pycache__ *.py[cod]

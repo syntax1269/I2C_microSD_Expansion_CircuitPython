@@ -3,20 +3,23 @@
 
 [build-system]
 requires = [
-    "setuptools",
+    "setuptools>=77",
     "wheel",
-    "setuptools-scm",
 ]
 
 [project]
 name = "i2c-microsd-expansion-circuitpython"
 description = "CircuitPython host library for the I²C microSD Expansion."
-version = "1.0.12"
+version = "1.0.13"
 readme = "README.md"
+requires-python = ">=3.9"
 authors = [
-    {name = "I2C microSD Expansion contributors"}
+    {name = "syntax1269", email = "syntax1269@gmail.com"}
 ]
-urls = {Homepage = "https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython", PyPI = "https://pypi.org/project/i2c-microsd-expansion-circuitpython/"}
+maintainers = [
+    {name = "syntax1269", email = "syntax1269@gmail.com"}
+]
+urls = {Homepage = "https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython", Source = "https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython", Documentation = "https://i2c-microsd-expansion-circuitpython.readthedocs.io/", Changelog = "https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython/blob/main/CHANGELOG.md", "Umbrella project" = "https://github.com/syntax1269/I2C-microSD-Expansion", PyPI = "https://pypi.org/project/i2c-microsd-expansion-circuitpython/"}
 keywords = [
     "i2c",
     "sd",
@@ -26,7 +29,9 @@ keywords = [
     "circuitpython",
 ]
 license = "MIT"
+license-files = ["LICENSE"]
 classifiers = [
+    "Development Status :: 5 - Production/Stable",
     "Intended Audience :: Developers",
     "Topic :: Software Development :: Libraries",
     "Topic :: Software Development :: Embedded Systems",
@@ -41,7 +46,3 @@ packages = ["i2c_microsd_module"]
 [tool.setuptools.dynamic]
 dependencies = {file = ["requirements.txt"]}
 optional-dependencies = {optional = {file = ["optional_requirements.txt"]}}
-
-
-
-
