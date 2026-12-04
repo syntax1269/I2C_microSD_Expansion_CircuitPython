@@ -98,6 +98,46 @@ def test_append_and_queries():
     print("test_append_and_queries PASS")
 
 
+def test_non_ascii_path_roundtrip():
+    """Protocol 9.1: bytes pass through untouched; non-ASCII names are UTF-8.
+
+    A name created through MicroPython, Arduino or a C port must therefore
+    open, size, list and remove here instead of failing locally with INVALID.
+    """
+    b = make_microSDexp()
+    assert b.begin()
+    name = "di\u00e1-with-acute.txt"
+    payload = b"utf-8 name\n"
+    assert b.valid_path(name)
+
+    w = b.open(name, "w")
+    assert w is not None, f"open(w) rejected the path, last_error={b.last_error}"
+    assert w.write(payload) == len(payload)
+    assert w.close()
+    assert b.exists(name), f"exists failed, last_error={b.last_error}"
+    assert b.file_size(name) == len(payload)
+
+    r = b.open(name, "r")
+    assert r is not None, f"open(r) failed, last_error={b.last_error}"
+    assert r.read(len(payload)) == payload
+    r.close()
+
+    entries = b.list_dir("/")
+    assert [(e.name, e.size) for e in entries] == [(name, len(payload))], entries
+
+    assert b.remove(name)
+    assert not b.exists(name)
+    assert b.last_error == MicroSDExpError.OK
+
+    # max_path counts encoded bytes, not characters: 200 x 'e-acute' is 400 B.
+    # valid_path() must reject what the senders reject, on the same measure.
+    assert not b.valid_path("/" + "\u00e9" * 200)
+    assert b.last_error == MicroSDExpError.INVALID
+    assert not b.exists("/" + "\u00e9" * 200)
+    assert b.last_error == MicroSDExpError.INVALID
+    print("test_non_ascii_path_roundtrip PASS")
+
+
 def test_pins_and_bitbang():
     dev = MockI2CDevice()
     b = I2CmicroSD(dev, scl_hz=400000)
@@ -713,6 +753,7 @@ if __name__ == "__main__":
     test_volume_name()
     test_diagnostics_layout()
     test_bad_banner_is_invalid()
+    test_non_ascii_path_roundtrip()
     print("ALL PASS")
 
 

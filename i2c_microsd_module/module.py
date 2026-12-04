@@ -581,8 +581,15 @@ class I2CmicroSD:
     def valid_path(self, path):
         """Length-gate only (module handles LFN semantics).
 
-        Invalid: None/empty/overlong (no I2C sent)."""
-        if not path or len(path) == 0 or len(path) >= config.PATH_MAX:
+        Invalid: None, empty, non-string, or a path whose UTF-8 encoding
+        exceeds ``PATH_MAX`` bytes (NUL not counted). Rejected before any I2C,
+        and it accepts exactly what the senders accept."""
+        try:
+            encoded = path.encode("utf-8")
+        except (UnicodeEncodeError, AttributeError):
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        if not encoded or len(encoded) >= config.PATH_MAX:
             self._last_error = MicroSDExpError.INVALID
             return False
         return True
@@ -591,7 +598,7 @@ class I2CmicroSD:
         if not self.valid_path(path):
             return False
         try:
-            data = path.encode("ascii") + b"\x00"
+            data = path.encode("utf-8") + b"\x00"
         except (UnicodeEncodeError, AttributeError):
             self._last_error = MicroSDExpError.INVALID
             return False
@@ -943,8 +950,11 @@ class I2CmicroSD:
             self._last_error = MicroSDExpError.NO_MODULE
             return False
         try:
-            raw = path.encode("ascii") + b"\x00"
+            raw = path.encode("utf-8") + b"\x00"
         except (UnicodeEncodeError, AttributeError):
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        if len(raw) > config.PATH_MAX:  # max_path counts encoded bytes
             self._last_error = MicroSDExpError.INVALID
             return False
         if not self._write(bytes([cmd]) + raw):
@@ -1428,7 +1438,7 @@ class I2CmicroSD:
                                 entries.append(
                                     DirEntry(
                                         is_dir=is_dir,
-                                        name=bytes(name).decode("ascii", "replace"),
+                                        name=bytes(name).decode("utf-8", "replace"),
                                         size=0 if is_dir else sz_acc,
                                     )
                                 )
@@ -1483,8 +1493,11 @@ class I2CmicroSD:
             return False
         self._append_mode = False
         try:
-            raw = path.encode("ascii") + b"\x00"
+            raw = path.encode("utf-8") + b"\x00"
         except (UnicodeEncodeError, AttributeError):
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        if len(raw) > config.PATH_MAX:  # max_path counts encoded bytes
             self._last_error = MicroSDExpError.INVALID
             return False
         for _attempt in range(6):

@@ -135,7 +135,7 @@ class MockI2CDevice:
         if cmd == protocol.MICROSDEXP_CMD_FILENAME:
             if len(data) > 259:
                 raise OSError(3, "NACK filename overflow")
-            self._filename = data.split(b"\x00")[0].decode("ascii", "replace")
+            self._filename = data.split(b"\x00")[0].decode("utf-8", "replace")
             return
         # Pin / extension mode commands (NACK on out-of-range mode).
         if cmd == protocol.MICROSDEXP_CMD_PA5_SET_MODE:
@@ -191,7 +191,7 @@ class MockI2CDevice:
             self._eeprom_saved = True
             return
         if cmd == protocol.MICROSDEXP_CMD_OPEN_WRITE:
-            path = data.split(b"\x00")[0].decode("ascii", "replace")
+            path = data.split(b"\x00")[0].decode("utf-8", "replace")
             self._files[self._norm(path)] = bytearray()
             self._open_path = self._norm(path)
             self._open_mode = "w"
@@ -200,7 +200,7 @@ class MockI2CDevice:
             self._bump(0)
             return
         if cmd == protocol.MICROSDEXP_CMD_OPEN_READ:
-            path = data.split(b"\x00")[0].decode("ascii", "replace")
+            path = data.split(b"\x00")[0].decode("utf-8", "replace")
             n = self._norm(path)
             if n not in self._files:
                 self._state = protocol.MICROSDEXP_ST_ERROR
@@ -362,7 +362,7 @@ class MockI2CDevice:
         # Re-emit per file name (stable order)
         for name in sorted(self._files):
             out.append(0x46)  # 'F'
-            out.extend(name.encode("ascii"))
+            out.extend(name.encode("utf-8"))
             out.append(0x00)
             sz = len(self._files[name])
             out.extend(bytes([sz & 0xFF, (sz >> 8) & 0xFF, (sz >> 16) & 0xFF, (sz >> 24) & 0xFF]))
