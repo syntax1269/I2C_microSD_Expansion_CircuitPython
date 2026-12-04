@@ -193,9 +193,11 @@ directory, produces `state == ERROR` with no stream.
 
 ## 6. Path rules
 
-- `/` is the separator; `DIR/FILE` and `/DIR/FILE` are equivalent.
-- Comparison is case-insensitive (8.3 semantics).
+- `/` is the separator, and a leading `/` is optional, so `DIR/FILE` and
+  `/DIR/FILE` are equivalent.
 - A trailing `/` denotes a directory.
+- 8.3 names compare case-insensitively; long names are matched as stored, so
+  reuse the exact spelling that created them.
 - Long filenames up to **259 characters** work on full builds; the tiny build
   is strict 8.3 with one slash. Enforce the limit in your host before sending.
 

@@ -37,7 +37,7 @@ from .module import (
 from . import protocol
 from . import config
 
-__version__ = "1.0.11"
+__version__ = "1.0.12"
 __repo__ = "https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython"
 
 __all__ = [

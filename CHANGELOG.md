@@ -2,6 +2,15 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.12] - 2026-12-04
+
+### Fixed
+
+- **CircuitPython 9.x build**: `CardInfo.__repr__` concatenated two adjacent
+  f-strings, a form MicroPython's `mpy-cross` rejects, so the Community Bundle
+  could not build the `.mpy` bundle. The repr now concatenates with `+`. No API
+  or behaviour change.
+
 ## [1.0.11] - 2026-11-23
 
 ### Added

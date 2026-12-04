@@ -164,7 +164,7 @@ class CardInfo:
     def __repr__(self):
         return (
             f"CardInfo(mounted={self.mounted}, fat={self.fat_type}, "
-            f"sectors={self.sector_count}, free_clusters={self.free_clusters})"
+            + f"sectors={self.sector_count}, free_clusters={self.free_clusters})"
         )
 
 
