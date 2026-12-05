@@ -2,6 +2,18 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.18] - 2026-12-05
+
+### Changed
+
+- **The links on the PyPI page now work.** The description PyPI renders is this
+  README, whose relative targets (`docs/wiring.md`, `wiki/Home.md`,
+  `wiki/Bit-Bang-Engine.md`, `wiki/Protocol-Reference.md#…` and `LICENSE`)
+  resolved against pypi.org and 404'd. They are absolute repository URLs now, and
+  the documentation line's reStructuredText link (`` `Sphinx <…>`_ ``) became a
+  Markdown link. Rendering on GitHub is unchanged. No code changes; the version
+  moves so the corrected description can be uploaded.
+
 ## [1.0.17] - 2026-12-05
 
 ### Fixed

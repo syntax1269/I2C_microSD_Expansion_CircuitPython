@@ -83,7 +83,7 @@ so the module can be built with `circuitpython-build-tools`.
 - Power from 5 V *or* 3.3 V, never both. The expansion pins are 3.3 V logic;
   a 5 V LED strip needs a level shifter on DIN.
 
-See [docs/wiring.md](docs/wiring.md) for board-specific pin notes.
+See [docs/wiring.md](https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython/blob/main/docs/wiring.md) for board-specific pin notes.
 
 ---
 
@@ -264,7 +264,7 @@ The workspace is 256 bytes ⇒ at most 85 pixels. For custom timing, load a toke
 program with `bitbang_buffer()` and run it with
 `bitbang_execute(protocol.MICROSDEXP_BITBANG_PROFILE_SCRIPT)`. Tokens are
 `SET_HIGH`, `SET_LOW`, `DELAY_US`, `DELAY_MS`, and `LOOP_GOTO`; see the
-[Bit-Bang Engine wiki](wiki/Bit-Bang-Engine.md).
+[Bit-Bang Engine wiki](https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython/blob/main/wiki/Bit-Bang-Engine.md).
 
 ### Housekeeping and errors
 
@@ -385,9 +385,9 @@ Each example is a standalone program — copy it to `CIRCUITPY` as `code.py`.
 | Old pixels remain | Command sent mid-frame | Delay a frame time after `show_neopixels()` |
 | Stuck in `ERROR` / `BUSY_SD` after a host bug | Malformed or out-of-order traffic latched the module state — it did not crash | **Last resort:** `reboot()` (a `0x2F` write; the module self-resets). Retrying alone will not clear it |
 
-Deep protocol detail is in the [wiki](wiki/Home.md). For the Broadcom host bug
+Deep protocol detail is in the [wiki](https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython/blob/main/wiki/Home.md). For the Broadcom host bug
 and its workaround, see
-[Clock stretching and Raspberry Pi hosts](wiki/Protocol-Reference.md#clock-stretching-and-raspberry-pi-hosts).
+[Clock stretching and Raspberry Pi hosts](https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython/blob/main/wiki/Protocol-Reference.md#clock-stretching-and-raspberry-pi-hosts).
 
 ---
 
@@ -523,7 +523,7 @@ remain available and unchanged. See `nonblocking_write.py`.
 
 ## Documentation
 
-Full API documentation is available at https://i2c-microsd-expansion-circuitpython.readthedocs.io/ and can be built locally with `Sphinx <https://www.sphinx-doc.org/>`_ from `docs/`.
+Full API documentation is available at https://i2c-microsd-expansion-circuitpython.readthedocs.io/ and can be built locally with [Sphinx](https://www.sphinx-doc.org/) from `docs/`.
 
 ---
 
@@ -533,4 +533,4 @@ This port is owned and maintained solely by [syntax1269](https://github.com/synt
 
 ## License
 
-MIT. See [LICENSE](LICENSE). Not affiliated with the SD Association.
+MIT. See [LICENSE](https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython/blob/main/LICENSE). Not affiliated with the SD Association.
