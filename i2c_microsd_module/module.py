@@ -103,12 +103,15 @@ class _ErrorSlot:
     def __get__(self, obj, objtype=None):
         if obj is None:
             return self
-        return obj.__dict__.get("_last_error_value", MicroSDExpError.OK)
+        return getattr(obj, "_last_error_value", MicroSDExpError.OK)
 
     def __set__(self, obj, value):
-        obj.__dict__["_last_error_value"] = value
+        # Plain attribute access, never obj.__dict__[name]: CircuitPython
+        # exposes an instance __dict__ as a read-only mapping, so writing
+        # through it raises TypeError in the constructor on hardware.
+        setattr(obj, "_last_error_value", value)
         if value != MicroSDExpError.OK:
-            obj.__dict__["_sticky_error"] = value
+            setattr(obj, "_sticky_error", value)
 
 
 class StatusFrame:
@@ -342,12 +345,12 @@ class I2CmicroSD:
     @property
     def sticky_error(self):
         """First error since clear_error(); OK if no failure was recorded."""
-        return self.__dict__.get("_sticky_error", MicroSDExpError.OK)
+        return getattr(self, "_sticky_error", MicroSDExpError.OK)
 
     def clear_error(self):
         """Reset both last_error and sticky_error to OK."""
         self._last_error = MicroSDExpError.OK
-        self.__dict__["_sticky_error"] = MicroSDExpError.OK
+        setattr(self, "_sticky_error", MicroSDExpError.OK)
 
     @property
     def file_open(self):
@@ -565,10 +568,44 @@ class I2CmicroSD:
             return bool(self._caps.features_a & bit)
         return bool(self._caps.features_b & (bit >> 16))
 
+    def supports_a(self, bit):
+        """True if a bitmap-A bit is set, in wire numbering.
+
+        Bitmap A spans bits 0..31, so supports_a(1 << 24) is CARD_PRESENT and
+        supports_a(1 << 27) is COPY_PROGRESS. supports() cannot answer these
+        above bit 15: their values are bitmap B's 8..11.
+        """
+        if not self._caps_ok and not self._query_capabilities():
+            return False
+        return bool(self._caps.features_a & bit)
+
+    def supports_b(self, bit):
+        """True if a bitmap-B bit is set, by its own bit number.
+
+        supports_b(1 << 8) is EXFAT and supports_b(1 << 10) is NEO_LOOP - no
+        1<<16 offset, which is what supports() applies to reach bitmap B.
+        """
+        if not self._caps_ok and not self._query_capabilities():
+            return False
+        return bool(self._caps.features_b & bit)
+
+    def _op_done_before(self):
+        """Completion baseline for the next operation (protocol 5).
+
+        Returns ``None`` when the STATUS pre-read fails: substituting 0 would let
+        a later nonzero ``op_done`` look like THIS operation's completion, so a
+        transient read error would be reported as success (D1).
+        """
+        st = self.read_status()
+        if st is None:
+            return None
+        return st.op_done
+
     # ---- barriers ----
     def _barrier_close_flush(self):
-        st = self.read_status()
-        db = st.op_done if st is not None else 0
+        db = self._op_done_before()
+        if db is None:
+            return False
         if not self._write(bytes([protocol.MICROSDEXP_CMD_CLOSE_FLUSH])):
             return False
         return self.wait_for_op_complete(db) == 0
@@ -609,8 +646,9 @@ class I2CmicroSD:
 
     def _legacy_op(self, cmd, path, want_result=False):
         """doneBefore -> 0x01 -> cmd -> wait -> STATUS.result latch."""
-        st = self.read_status()
-        done_before = st.op_done if st is not None else 0
+        done_before = self._op_done_before()
+        if done_before is None:
+            return (102, 0)   # STATUS pre-read failed: no baseline, no submission
         if not self._submit_filename(path):
             return (100, 0)
         if not self._write(bytes([cmd])):
@@ -1348,8 +1386,9 @@ class I2CmicroSD:
         if mode > 1:
             self._last_error = MicroSDExpError.INVALID
             return False
-        st = self.read_status()
-        done_before = st.op_done if st is not None else 0
+        done_before = self._op_done_before()
+        if done_before is None:
+            return False
         if not self._write(bytes([protocol.MICROSDEXP_CMD_FORMAT, mode & 0xFF])):
             return False
         # A full FAT rebuild takes tens of seconds on a multi-GB card, so it
@@ -1370,7 +1409,19 @@ class I2CmicroSD:
         if not self.valid_path(path) or max_entries == 0:
             return []
         st = self.read_status()
-        done_before = st.op_done if st is not None else 0
+        if st is not None and st.state == protocol.MICROSDEXP_ST_ERROR:
+            # The module latches an error and clears it by consuming the next
+            # operation, throwing its result away. A listing submitted right
+            # after a failed OPEN therefore came back empty although the
+            # directory was fine (N-003), so spend that operation on a
+            # throwaway listing of "/" and run the caller's afterwards.
+            self._list_dir_once("/", 1)
+        return self._list_dir_once(path, max_entries)
+
+    def _list_dir_once(self, path, max_entries):
+        done_before = self._op_done_before()
+        if done_before is None:
+            return []
         if not self._submit_filename(path):
             return []
         if not self._write(bytes([protocol.MICROSDEXP_CMD_LIST_DIR])):
@@ -1472,8 +1523,9 @@ class I2CmicroSD:
         return True
 
     def _append_chunk(self, data):
-        st = self.read_status()
-        done_before = st.op_done if st is not None else 0
+        done_before = self._op_done_before()
+        if done_before is None:
+            return False
         if not self._submit_filename(self._append_path):
             return False
         if not self._write(bytes([protocol.MICROSDEXP_CMD_APPEND_FILE]) + bytes(data)):
@@ -1502,8 +1554,9 @@ class I2CmicroSD:
             return False
         for _attempt in range(6):
             self._barrier_close_flush()
-            st = self.read_status()
-            done_before = st.op_done if st is not None else 0
+            done_before = self._op_done_before()
+            if done_before is None:
+                return False      # cannot judge completion: do not submit
             if not self._write(bytes([cmd]) + raw):
                 time.sleep(0.2)
                 continue
@@ -1547,9 +1600,8 @@ class I2CmicroSD:
         if self._async_pending:
             self._last_error = MicroSDExpError.INVALID
             return 0
-        if not data or not self._file_open:
-            if not self._file_open:
-                self._last_error = MicroSDExpError.NO_FILE
+        if not self._file_open:
+            self._last_error = MicroSDExpError.NO_FILE
             return 0
         if self._append_mode:
             off = 0
@@ -1678,8 +1730,11 @@ class I2CmicroSD:
             self._last_error = MicroSDExpError.OK
             return True
         ok = self.sync()
-        st = self.read_status()
-        db = st.op_done if st is not None else 0
+        db = self._op_done_before()
+        if db is None:
+            self._file_open = False
+            self._read_started = False
+            return False
         if not self._write(bytes([protocol.MICROSDEXP_CMD_CLOSE_FLUSH])):
             self._last_error = MicroSDExpError.CARD_ERR
             self._file_open = False
@@ -1755,7 +1810,6 @@ class MicroSDExpFile:
         self._microSDexp = microSDexp
         self._open = True
         self.mode = mode_code  # 0=r, 1=w, 2=a
-        self.nil = False
 
     @property
     def microSDexp(self):

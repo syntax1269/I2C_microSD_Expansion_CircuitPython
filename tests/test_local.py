@@ -195,6 +195,30 @@ def test_save_pin_mode_on_command_only():
     print("test_save_pin_mode_on_command_only PASS")
 
 
+def test_done_before_aborts_on_status_failure():
+    """D1: a failed STATUS pre-read must abort, never baseline on 0."""
+    b = make_microSDexp()
+    assert b.begin()
+    sent = []
+    real_write = b._write
+
+    def spy(cmd, *args, **kwargs):
+        sent.append(bytes(cmd))
+        return real_write(cmd, *args, **kwargs)
+
+    b._write = spy
+    b.read_status = lambda: None      # transient pre-read failure
+    assert b._op_done_before() is None
+    before = len(sent)
+    assert b.list_dir("/") == []
+    # The visible symptom of the old defect: a legacy op claimed success.
+    assert b._legacy_op(protocol.MICROSDEXP_CMD_OPEN_READ, "/x") == (102, 0)
+    # Nothing was submitted with a guessed baseline, so a later nonzero op_done
+    # cannot be mistaken for this operation's completion.
+    assert len(sent) == before
+    print("test_done_before_aborts_on_status_failure PASS")
+
+
 def test_timeout_scaling():
     b = I2CmicroSD(MockI2CDevice(), scl_hz=100000)
     assert b.scale_timeout(15000) == 15000
@@ -728,6 +752,31 @@ def test_bad_banner_is_invalid():
     print("test_bad_banner_is_invalid PASS")
 
 
+def test_error_slot_needs_no_instance_dict():
+    """last_error must not need a writable instance __dict__.
+
+    CircuitPython exposes an instance __dict__ as a read-only mapping, so a
+    descriptor that writes through it raises TypeError on hardware while
+    CPython accepts it. A __slots__ host has no __dict__ at all, which makes
+    that dependency fail here too.
+    """
+
+    class Host:
+        __slots__ = ("_last_error_value", "_sticky_error")
+
+    slot = I2CmicroSD.__dict__["_last_error"]
+    host = Host()
+    slot.__set__(host, MicroSDExpError.CARD_ERR)
+    assert slot.__get__(host) == MicroSDExpError.CARD_ERR
+    assert host._sticky_error == MicroSDExpError.CARD_ERR
+
+    clean = Host()
+    slot.__set__(clean, MicroSDExpError.OK)
+    assert slot.__get__(clean) == MicroSDExpError.OK
+    assert not hasattr(clean, "_sticky_error")
+    print("test_error_slot_needs_no_instance_dict PASS")
+
+
 if __name__ == "__main__":
     test_begin()
     test_roundtrip_64k()
@@ -735,6 +784,7 @@ if __name__ == "__main__":
     test_pins_and_bitbang()
     test_save_pin_mode_on_command_only()
     test_timeout_scaling()
+    test_done_before_aborts_on_status_failure()
     test_scl_hz_follows_bus()
     test_read_eof()
     test_bitbang_workspace_bounds()
@@ -754,6 +804,7 @@ if __name__ == "__main__":
     test_diagnostics_layout()
     test_bad_banner_is_invalid()
     test_non_ascii_path_roundtrip()
+    test_error_slot_needs_no_instance_dict()
     print("ALL PASS")
 
 

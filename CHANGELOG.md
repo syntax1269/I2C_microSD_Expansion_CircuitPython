@@ -2,6 +2,68 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.17] - 2026-12-05
+
+### Fixed
+
+- **A bitmap-A bit above 15 could be answered from bitmap B.** `supports()`
+  picks the bitmap from the mask magnitude, and bitmap A's bits 24-27 are
+  numerically bitmap B's 8-11, so `supports(1 << 24)` tested B8 (`EXFAT`) and
+  `supports(caps.FILE_CRC32_RESULT)` would have answered `NEO_LOOP`. Measured in
+  hardware testing: an A24-only frame returned false, a B8-only frame returned true, and
+  the module's own frame lost `COPY_PROGRESS` (A27) to reserved B11.
+
+### Added
+
+- **`supports_a()` / `supports_b()`.** Bitmap A bits 16..31 are named
+  by `supports_a(1 << 24)` etc.; `supports_b(1 << 8)` reaches
+  bitmap B without the `1<<16` offset. `supports()`
+  keeps its behaviour (A 0..15, B 16..31) so existing scripts run unchanged.
+
+## [1.0.16] - 2026-12-05
+
+### Fixed
+
+- **Capability-map documentation corrected (N-002).** Bitmap B bit 22 is
+  `UTF8_NAMES` and is clear on current firmware (v18.12.81, v19.9.2); `NEO_LOOP` lives on bit 26, not 22, and the module advertises
+  `CARD_PRESENT` on bitmap A bit 24. Frames up to v18.12.80 got both wrong, so a
+  script that read them could believe a UTF-8 open would work. `supports()`
+  remains advisory: banner identifies the firmware, frame describes features.
+
+## [1.0.15] - 2026-12-04
+
+### Fixed
+
+- **The driver no longer crashes in its constructor on hardware.**
+  `_ErrorSlot.__set__` recorded the error through `obj.__dict__[name]`, and
+  CircuitPython exposes an instance `__dict__` as a read-only mapping, so
+  `I2CmicroSD(...)` raised `TypeError` with an empty message from `__init__`
+  before any bus traffic (`module.py:294 -> module.py:109` on CircuitPython
+  11.0.0-beta.0). The descriptor and the `sticky_error` / `clear_error()` paths
+  now store through `setattr` and read through `getattr`. The new
+  `test_error_slot_needs_no_instance_dict` drives the descriptor against a
+  `__slots__` host, which has no `__dict__` at all, so the old form fails on
+  CPython too.
+- **A failed STATUS pre-read no longer reads as a completed operation.** Every
+  operation baselined `op_done` with `st.op_done if st is not None else 0`, so
+  when the pre-read failed a later nonzero `op_done` satisfied the wait and a
+  transient bus error was reported as success — a false success on 7 sites.
+  A single `_op_done_before()` helper returns `None` for a failed read and each
+  call site aborts with its own failure value instead of guessing a baseline.
+  `test_done_before_aborts_on_status_failure` asserts that no non-STATUS byte
+  reaches the bus in that case.
+- **`list_dir()` straight after a failed open returns the directory again.**
+  The module latches an error and clears it by consuming the next operation, so
+  a listing submitted immediately after a failed `open()` returned no entries
+  while `last_error` stayed `OK`, which reads as an empty card (N-003). When
+  STATUS reports `ST_ERROR`, `list_dir()` now spends the clearing operation on a
+  throwaway listing of `/` and then lists the requested path; a healthy module
+  pays nothing.
+
+### Changed
+
+- Removed the unused `MicroSDExpFile.nil` attribute.
+
 ## [1.0.14] - 2026-12-04
 
 ### Fixed
