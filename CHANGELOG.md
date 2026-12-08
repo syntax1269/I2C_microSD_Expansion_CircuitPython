@@ -2,6 +2,41 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.19] - 2026-12-08
+
+### Fixed
+
+- **A read that timed out looked like the end of the file.** `read()` set
+  `last_error` to `OK` whenever it returned any bytes, even when its wait had
+  expired, so a caller could not tell "the stream ended" from "the host gave up
+  waiting". It now reports `OK` only when it returned everything it asked for or
+  the module reported the stream complete, and leaves `TIMEOUT` in place
+  otherwise.
+- **`Webi2cmicroSD.py` no longer cuts a download short.** The example treated an
+  empty read as the end of the stream: it closed a handle that was still open,
+  reopened the file and re-walked it from byte zero, and after four such events
+  closed the socket with part of the body promised by `Content-Length` unsent,
+  which `curl` reports as exit 18 at a size that is not the file's. It now keeps
+  reading the same open stream while `last_error` is `TIMEOUT`, bounded by
+  `STALL_LIMIT`, and reopens only when the stream has really ended. The response
+  body also goes out non-blocking and every wait polls the module's `STATUS`, so
+  a slow client no longer lets the module close a stream that is still being
+  read.
+
+### Changed
+
+- **`free_bytes` is a property.** It derives the cluster size from
+  `sector_count` and `cluster_count` and answers `None` until the FAT has been
+  scanned, instead of a method that only restated the raw cluster count. The
+  examples that print free space follow it.
+- **The download names the file it saves.** `/download` answers with
+  `Content-Disposition: attachment` and the file's own base name, so the browser
+  no longer saves every download as "download".
+- `sweep.py` and `exhaustive.py` build their 64 KB pattern a tile at a time
+  rather than holding it whole, and `sweep.py` recreates its directory before
+  the timed round trip.
+- The package metadata uses the project address.
+
 ## [1.0.18] - 2026-12-05
 
 ### Changed
@@ -36,7 +71,7 @@ All notable changes to the CircuitPython host library are documented here.
 
 ### Fixed
 
-- **Capability-map documentation corrected (N-002).** Bitmap B bit 22 is
+- **Capability-map documentation corrected.** Bitmap B bit 22 is
   `UTF8_NAMES` and is clear on current firmware (v18.12.81, v19.9.2); `NEO_LOOP` lives on bit 26, not 22, and the module advertises
   `CARD_PRESENT` on bitmap A bit 24. Frames up to v18.12.80 got both wrong, so a
   script that read them could believe a UTF-8 open would work. `supports()`
@@ -67,7 +102,7 @@ All notable changes to the CircuitPython host library are documented here.
 - **`list_dir()` straight after a failed open returns the directory again.**
   The module latches an error and clears it by consuming the next operation, so
   a listing submitted immediately after a failed `open()` returned no entries
-  while `last_error` stayed `OK`, which reads as an empty card (N-003). When
+  while `last_error` stayed `OK`, which reads as an empty card. When
   STATUS reports `ST_ERROR`, `list_dir()` now spends the clearing operation on a
   throwaway listing of `/` and then lists the requested path; a healthy module
   pays nothing.

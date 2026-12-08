@@ -377,8 +377,8 @@ Bitmap B, algorithms, modes and features that are not commands:
 
 `NEO_LOOP` moved from bit 22 to bit 26 in firmware v18.12.81 and v19.9.2: bit 22 is `UTF8_NAMES` here and in every host header, and no bit
 carries two meanings. A frame from v18.12.80 or older reports `NEO_LOOP` on
-bit 22, where this table puts `UTF8_NAMES` — a known firmware defect (N-002),
-not a host bug. Bit numbers are positions in the 32-bit feature word, which is
+bit 22, where this table puts `UTF8_NAMES` — a firmware defect fixed in
+v18.12.81, not a host bug. Bit numbers are positions in the 32-bit feature word, which is
 what the header constants use: bitmap B starts at 16.
 
 Reserved bits read `0` and must be ignored, so a host that tests only the bits it

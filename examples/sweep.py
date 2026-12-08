@@ -45,19 +45,22 @@ def pattern_byte(index):
 
 def run_round_trip(module, hz):
     """Write, read and verify the 64 KB pattern at one bus speed."""
+    # The directory is recreated here: the file API section above removes its
+    # own files and folder only to prove remove()/rmdir() work, and open() does
+    # not create missing directories.
+    module.mkdir(DIR)
     start = time.monotonic()
     writer = module.open(PATH, "w")
     if writer is None:
         print("RESULT hz=%d open_write FAIL err=%d" % (hz, module.last_error))
         return
 
-    # One tile per 64-byte offset, built before the timed loop so the
-    # measurement is storage time rather than Python arithmetic time.
-    tiles = {}
+    # One tile is built per step rather than a dict of all 1024 of them held
+    # in RAM: on a small board the dict would exhaust the heap before the
+    # transfer starts, and the tiles are not what is being measured.
     for offset in range(0, TOTAL_BYTES, 64):
-        tiles[offset] = bytes(pattern_byte(offset + i) for i in range(64))
-    for offset in range(0, TOTAL_BYTES, 64):
-        if writer.write(tiles[offset]) != 64:
+        tile = bytes(pattern_byte(offset + i) for i in range(64))
+        if writer.write(tile) != 64:
             print("RESULT hz=%d write FAIL off=%d err=%d"
                   % (hz, offset, module.last_error))
             return
@@ -71,7 +74,6 @@ def run_round_trip(module, hz):
         print("RESULT hz=%d open_read FAIL err=%d" % (hz, module.last_error))
         return
 
-    expected = bytes(pattern_byte(i) for i in range(TOTAL_BYTES))
     crc = 0
     received = 0
     mismatches = 0
@@ -82,7 +84,7 @@ def run_round_trip(module, hz):
         if not data:
             break
         crc = binascii.crc32(data, crc)
-        if data != expected[received:received + len(data)]:
+        if data != bytes(pattern_byte(i) for i in range(received, received + len(data))):
             mismatches += 1
         received += len(data)
     reader.close()

@@ -157,13 +157,24 @@ class CardInfo:
 
     @property
     def free_bytes(self):
-        """Free bytes = free_clusters * sectors-per-cluster * 512 is device
-        side; the module only reports free_clusters, so expose the raw
-        cluster count and let the sketch multiply (clusters are usually
-        32-64 sectors). Provided for API parity with the docs."""
+        """Free space in bytes, or ``None`` when the module has not scanned
+        the FAT yet.
 
-    # Note: kept as method docs. Sketch computes free space from
-    # sector_count/free_clusters/cluster_count + the card's bps/sectors.
+        The frame carries ``free_clusters`` but neither the bytes per sector
+        (always 512 in the FAT layer) nor the sectors per cluster, so the
+        cluster size is derived from ``sector_count`` and
+        ``cluster_count`` the same way :meth:`diagnostics` does. A reported
+        ``free_clusters`` of 0 means "unknown (scan pending) or full", so it
+        is reported as ``None`` instead of a false zero.
+        """
+        if self.sector_count <= 0 or self.cluster_count <= 0:
+            return None
+        if self.free_clusters <= 0:
+            return None
+        capacity = self.sector_count * 512
+        cluster = ((capacity // self.cluster_count + 256) // 512) * 512
+        return self.free_clusters * cluster
+
     def __repr__(self):
         return (
             f"CardInfo(mounted={self.mounted}, fat={self.fat_type}, "
@@ -1413,7 +1424,7 @@ class I2CmicroSD:
             # The module latches an error and clears it by consuming the next
             # operation, throwing its result away. A listing submitted right
             # after a failed OPEN therefore came back empty although the
-            # directory was fine (N-003), so spend that operation on a
+            # directory was fine, so spend that operation on a
             # throwaway listing of "/" and run the caller's afterwards.
             self._list_dir_once("/", 1)
         return self._list_dir_once(path, max_entries)
@@ -1664,6 +1675,7 @@ class I2CmicroSD:
         out = bytearray()
         t0 = time.monotonic()
         limit = self.scale_timeout(config.COMMIT_TIMEOUT_MS) / 1000.0
+        done = False  # the module said the stream is finished, not the clock
         while len(out) < n:
             if (time.monotonic() - t0) >= limit:
                 self._last_error = MicroSDExpError.TIMEOUT
@@ -1696,12 +1708,17 @@ class I2CmicroSD:
                     self._last_error = MicroSDExpError.CARD_ERR
                     break
             if st.state == protocol.MICROSDEXP_ST_COMPLETE:
+                done = True
                 break
             time.sleep(self._poll_ms / 1000.0)
         else:
             pass
-        self._last_error = MicroSDExpError.OK if len(out) > 0 else self._last_error
-        if len(out) == n:
+        # OK only when this call got everything it asked for or the module
+        # reported the end of the stream. A wait that expired, or a card
+        # error, leaves its code behind: a caller that reads until the file
+        # is done has to be able to tell "finished" from "gave up", and a
+        # partial read must never look like the end of the file.
+        if len(out) == n or done:
             self._last_error = MicroSDExpError.OK
         self._written = len(out)
         return bytes(out)

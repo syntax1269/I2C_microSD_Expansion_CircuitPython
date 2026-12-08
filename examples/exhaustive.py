@@ -208,14 +208,20 @@ check(e1 and not e2, 0x0E, "CLOCK_SET", "6B ACK, 7B NACK")
 # ---------------------------------------------------------------------------
 # Streaming file API: 64 KB out, 64 KB back, CRC32 checked.
 # ---------------------------------------------------------------------------
-expected = bytes((i * 7 + 3) & 0xFF for i in range(TOTAL_BYTES))
+def pattern(start, count):
+    """The 64 KB test pattern, one 64-byte tile at a time.
+
+    Built on demand rather than held in a list: on a small board the 64 KB
+    buffer alone can exhaust the heap before the transfer starts.
+    """
+    return bytes((i * 7 + 3) & 0xFF for i in range(start, start + count))
+
 writer = module.open("FullCmd.BIN", "w")
 check(writer is not None, 0x21, "OPEN_WRITE", "FullCmd.BIN")
 if writer is not None:
-    tiles = {o: expected[o:o + 64] for o in range(0, TOTAL_BYTES, 64)}
     wrote_all = True
     for offset in range(0, TOTAL_BYTES, 64):
-        if writer.write(tiles[offset]) != 64:
+        if writer.write(pattern(offset, 64)) != 64:
             wrote_all = False
             break
     committed = wrote_all and module.sync()
@@ -234,7 +240,7 @@ if reader is not None:
         if not data:
             break
         crc = binascii.crc32(data, crc)
-        if data != expected[received:received + len(data)]:
+        if data != pattern(received, len(data)):
             mismatches += 1
         received += len(data)
     reader.close()

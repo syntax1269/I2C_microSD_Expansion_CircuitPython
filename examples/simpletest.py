@@ -63,7 +63,9 @@ if info is None:
 else:
     print("card mounted=%d fat=%d sectors=%d free_clusters=%d"
           % (info.mounted, info.fat_type, info.sector_count, info.free_clusters))
-    print("free space: %d MiB" % (info.free_bytes() // (1024 * 1024)))
+    free = info.free_bytes  # a property: None until the module has scanned the FAT
+    print("free space: %s" % ("%d MiB" % (free // (1024 * 1024))
+                              if free is not None else "unknown"))
 
 # Die temperature is whole kelvin; 0xFFFF is the error sentinel (not 0,
 # which is a perfectly valid reading on a cold board).

@@ -36,6 +36,7 @@ just what it calls, but why, and which mistake it is avoiding.
 | 16 | `dual_module_mirror.py` | Two modules on one bus, with failover |
 | 17 | `sweep.py` | What your wiring sustains at 100 kHz / 400 kHz / 1 MHz |
 | 18 | `exhaustive.py` | The full command-table acceptance test |
+| 19 | `Webi2cmicroSD.py` | A Wi-Fi file browser: listing, upload, download, delete, JSON API |
 
 ## Which file API should I use?
 
@@ -46,6 +47,16 @@ just what it calls, but why, and which mistake it is avoiding.
 * **A main loop that must not block** — the submit/poll API in
   `nonblocking_write.py`, optionally behind a ring buffer as in
   `sensor_ring_logger.py`.
+
+## The web browser example
+
+`Webi2cmicroSD.py` starts an HTTP server on port 80 and serves the card: a file
+table, an upload box, downloads with `Content-Length`, and a JSON API under
+`/api/*`. It needs `wifi` and `socketpool`, so it runs on the Wi-Fi builds
+(ESP32, Pico W); it does **not** use `adafruit_httpserver` — the server is
+written on `socketpool` so the example has no extra library to copy. Set your
+SSID and password in the file, or put `WEB_SD_SSID` and `WEB_SD_PASSWORD` in
+`settings.toml`. The console prints the address to browse to.
 
 ## Notes
 

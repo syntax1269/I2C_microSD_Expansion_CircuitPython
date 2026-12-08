@@ -108,8 +108,9 @@ free_space = microSDexp.card_info()
 print("non-blocking write done, %d bytes verified" % len(data))
 if data != payload:
     raise SystemExit("content mismatch after the non-blocking write")
-if free_space is not None:
-    print("card free: %d MiB" % (free_space.free_bytes() // (1024 * 1024)))
+free = free_space.free_bytes if free_space is not None else None
+if free is not None:
+    print("card free: %d MiB" % (free // (1024 * 1024)))
 
 microSDexp.remove(PATH)
 
