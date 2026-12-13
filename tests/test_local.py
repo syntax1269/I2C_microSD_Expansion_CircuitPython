@@ -46,6 +46,159 @@ def test_begin():
     print("test_begin PASS")
 
 
+def _make_decoy(rev, banner=None):
+    """A device at 0x6A, with the real module at 0x6E."""
+    dev = MockI2CDevice()
+    dev.device_address = 0x6A  # stale bound address
+    inner = dev.write_then_readinto
+
+    def routed(out_buffer, in_buffer, out_start=0, out_end=None,
+               in_start=0, in_end=None):
+        end = len(out_buffer) if out_end is None else out_end
+        stop = len(in_buffer) if in_end is None else in_end
+        cmd = bytes(out_buffer[out_start:end])[:1]
+        if dev.device_address == 0x6A:
+            if cmd == bytes([protocol.MICROSDEXP_CMD_STATUS]):
+                for i in range(in_start, stop):
+                    in_buffer[i] = 0
+                in_buffer[in_start] = rev
+                in_buffer[in_start + 1] = 5
+                return stop - in_start
+            if cmd == bytes([protocol.MICROSDEXP_CMD_VERSION]) and banner is not None:
+                data = banner + b"\x00"
+                for i in range(in_start, stop):
+                    in_buffer[i] = 0
+                for i, value in enumerate(data[:stop - in_start]):
+                    in_buffer[in_start + i] = value
+                return min(len(data), stop - in_start)
+            return 0
+        if dev.device_address != 0x6E:
+            return 0  # nothing else on the bus answers
+        return inner(out_buffer, in_buffer, out_start, out_end, in_start, in_end)
+
+    dev.write_then_readinto = routed
+    return dev
+
+
+def _bind_decoy(b, dev):
+    real_set = b.set_address
+
+    def route_set(addr):
+        dev.device_address = addr
+        real_set(addr)
+
+    b.set_address = route_set
+
+
+def test_begin_rejects_bad_banner():
+    """Rev 2 alone is not enough; the banner must name the product."""
+    dev = _make_decoy(2, b"v9.9.9\nSome other device")
+    b = I2CmicroSD(dev, scl_hz=400000, address=0x6A)
+    _bind_decoy(b, dev)
+    assert b.begin(), f"begin failed, last_error={b.last_error}"
+    assert b._device_address == 0x6E, hex(b._device_address)
+    print("test_begin_rejects_bad_banner PASS")
+
+
+def test_begin_rejects_decoy():
+    """A twelve-byte answer at 0x6A must not be adopted."""
+    dev = _make_decoy(1)
+    b = I2CmicroSD(dev, scl_hz=400000, address=0x6A)
+    _bind_decoy(b, dev)
+    assert b.begin(), f"begin failed, last_error={b.last_error}"
+    assert b._device_address == 0x6E, hex(b._device_address)
+    assert b.firmware_banner().startswith("v1.0.0")
+    print("test_begin_rejects_decoy PASS")
+
+
+def test_adc_requests_two_bytes():
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    sizes = []
+    inner = dev.write_then_readinto
+
+    def recorded(out_buffer, in_buffer, out_start=0, out_end=None,
+                 in_start=0, in_end=None):
+        end = len(out_buffer) if out_end is None else out_end
+        if bytes(out_buffer[out_start:end])[:1] == bytes([protocol.MICROSDEXP_CMD_ADC_READ_PA5]):
+            sizes.append((len(in_buffer) if in_end is None else in_end) - in_start)
+        return inner(out_buffer, in_buffer, out_start, out_end, in_start, in_end)
+
+    dev.write_then_readinto = recorded
+    b.adc_pa5()
+    assert sizes == [2], sizes
+    print("test_adc_requests_two_bytes PASS")
+
+
+def test_write_on_read_handle_is_rejected():
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    w = b.open("RO.TXT", "w")
+    w.write(b"abc")
+    w.close()
+    r = b.open("RO.TXT", "r")
+    assert r.write(b"x") == 0
+    assert b.last_error == MicroSDExpError.INVALID, b.last_error
+    r.close()
+    print("test_write_on_read_handle_is_rejected PASS")
+
+
+def test_set_pin_mode_dedup_sets_ok():
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.set_pin_mode(protocol.MICROSDEXP_PIN_PA5, 0)
+    b._last_error = MicroSDExpError.TIMEOUT
+    assert b.set_pin_mode(protocol.MICROSDEXP_PIN_PA5, 0)
+    assert b.last_error == MicroSDExpError.OK, b.last_error
+    print("test_set_pin_mode_dedup_sets_ok PASS")
+
+
+def test_read_now_keeps_card_error():
+    """A failed drain must not report OK."""
+    b = make_microSDexp()
+    assert b.begin()
+    assert b.open_write("ERRNOW.TXT")
+    assert b.write(b"ABCDEFGH") == 8
+    assert b.close()
+    assert b.open_read("ERRNOW.TXT")
+    b._device.nack_read_cmds = [protocol.MICROSDEXP_CMD_READ]
+    assert b.read_now(4) == b""
+    assert b.last_error == MicroSDExpError.CARD_ERR
+    print("test_read_now_keeps_card_error PASS")
+
+
+def test_open_read_prime_nack_is_not_success():
+    """A NACKed prime is not a primed stream and not OK."""
+    b = make_microSDexp()
+    assert b.begin()
+    assert b.open_write("PRIME.TXT")
+    assert b.write(b"hello") == 5
+    assert b.close()
+    # The write command is the STOP prime; NACK it once.
+    b._device.nack_cmds = [protocol.MICROSDEXP_CMD_READ]
+    assert b.open_read("PRIME.TXT") is False
+    assert b.last_error == MicroSDExpError.NO_FILE
+    print("test_open_read_prime_nack_is_not_success PASS")
+
+
+def test_pin_mode_retries_after_nack():
+    """A NACKed mode change must not poison the dedup cache."""
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    pin = protocol.MICROSDEXP_PIN_PB2
+    dev.nack_cmds = [protocol.MICROSDEXP_CMD_PB2_SET_MODE]
+    assert b.set_pin_mode(pin, 1) is False
+    # The retry must reach the bus, not short-circuit on the failed apply.
+    assert b.set_pin_mode(pin, 1) is True
+    assert dev._pb2_mode == 1
+    assert b.pin_mode(pin) == 1
+    print("test_pin_mode_retries_after_nack PASS")
+
+
 def test_roundtrip_64k():
     b = make_microSDexp()
     assert b.begin()
@@ -196,7 +349,7 @@ def test_save_pin_mode_on_command_only():
 
 
 def test_done_before_aborts_on_status_failure():
-    """D1: a failed STATUS pre-read must abort, never baseline on 0."""
+    """A failed STATUS pre-read must abort, never baseline on 0."""
     b = make_microSDexp()
     assert b.begin()
     sent = []
@@ -327,6 +480,20 @@ def test_failed_open_does_not_leave_phantom_file():
     print("test_failed_open_does_not_leave_phantom_file PASS")
 
 
+def test_begin_close_on_append_completes_immediately():
+    """An append handle closes without a module op; the token polls OK."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    assert b.open_append("APPEND.TXT")
+    op = AsyncOp()
+    assert b.begin_close(op)
+    assert b.last_error == MicroSDExpError.OK
+    assert not b.file_open
+    assert b.poll_op(op) == 0
+    assert b.poll_op(op) == 0
+    print("test_begin_close_on_append_completes_immediately PASS")
+
+
 def test_async_abandonment_recovers():
     """Two busy polls, abandon, then reboot/begin must clear the op."""
     b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
@@ -364,10 +531,12 @@ def test_async_abandonment_recovers():
     # begin() (e.g. after a power cycle) also recovers without a reboot.
     b2 = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
     assert b2.begin()
+    orig2 = b2.read_status
     op3 = AsyncOp()
     assert b2.begin_open_write("ABANDON2.TXT", op3)
     b2.read_status = lambda: Busy(op3.done_before)
     assert b2.poll_op(op3) == ASYNC_BUSY
+    b2.read_status = orig2  # the bus answers again; the op is still pending
     assert b2.begin()
     assert not b2._async_pending and not b2.file_open
 
@@ -781,6 +950,7 @@ if __name__ == "__main__":
     test_begin()
     test_roundtrip_64k()
     test_append_and_queries()
+    test_begin_close_on_append_completes_immediately()
     test_pins_and_bitbang()
     test_save_pin_mode_on_command_only()
     test_timeout_scaling()
@@ -805,6 +975,14 @@ if __name__ == "__main__":
     test_bad_banner_is_invalid()
     test_non_ascii_path_roundtrip()
     test_error_slot_needs_no_instance_dict()
+    test_begin_rejects_bad_banner()
+    test_begin_rejects_decoy()
+    test_adc_requests_two_bytes()
+    test_write_on_read_handle_is_rejected()
+    test_set_pin_mode_dedup_sets_ok()
+    test_read_now_keeps_card_error()
+    test_open_read_prime_nack_is_not_success()
+    test_pin_mode_retries_after_nack()
     print("ALL PASS")
 
 

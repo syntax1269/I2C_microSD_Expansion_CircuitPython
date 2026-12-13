@@ -3,6 +3,9 @@
 
 """Webi2cmicroSD — browse the card from any browser on the network.
 
+WARNING: no authentication. Run this only on a network you control, and do not
+ship it as-is.
+
 WHAT YOU WILL LEARN
     * a small HTTP server on CircuitPython with ``socketpool``,
     * a listing as HTML and as JSON from the module's API,

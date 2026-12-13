@@ -36,11 +36,12 @@ OP_QUERY = 5
 
 class AsyncOp:
     """Token returned by a begin_*() call; pass to poll_op()."""
-    __slots__ = ("done_before", "kind")
+    __slots__ = ("done_before", "kind", "complete")
 
     def __init__(self):
         self.done_before = 0
         self.kind = 0
+        self.complete = False  # set when the operation finished in begin_*()
 
 
 class MicroSDExpError:
@@ -515,18 +516,34 @@ class I2CmicroSD:
         self._written = 0
         self._base_written = 0
 
+    def _plausible(self):
+        """True only for a module that answers like one.
+
+        The predicate the ESPHome port uses: rev 2, state and error inside
+        the protocol's bounds, then a banner that starts with 'v' and a
+        digit and names the product. Any other device that answers twelve
+        bytes is not adopted.
+        """
+        st = self.read_status()
+        if (st is None or st.rev != 2 or
+                st.state > protocol.MICROSDEXP_ST_OVERFLOW or
+                st.error > protocol.MICROSDEXP_ERR_OVERFLOW):
+            return False
+        banner = self.firmware_banner()
+        return (len(banner) > 1 and banner[0] == "v" and banner[1].isdigit()
+                and "microSD" in banner)
+
     def begin(self):
         """Probe the module. The real address is read from STATUS rev.
 
         Address scan: bound device address first, then 0x6A-0x6F (the
         module's I2C_SET_ADDR live range) — keeps sketches honest about
-        the 0x6E default, matching the Arduino library. Returns True on
-        ACK of any module rev 2 STATUS.
+        the 0x6E default, matching the Arduino library. A candidate is
+        adopted only when it passes :meth:`_plausible`.
         """
         self.reset_async_state()  # a re-begin follows a power cycle / reconnect
         self._caps_ok = False     # a power cycle invalidates the cache
-        st = self.read_status()
-        if st is not None:
+        if self._plausible():
             self._last_error = MicroSDExpError.OK
             self._query_capabilities()  # NACK on old firmware is non-fatal
             self.clear_error()  # the optional probe must not leave a sticky error
@@ -538,7 +555,7 @@ class I2CmicroSD:
             if addr == saved:
                 continue
             self.set_address(addr)
-            if self.read_status() is not None:
+            if self._plausible():
                 self._last_error = MicroSDExpError.OK
                 self._query_capabilities()  # NACK on old firmware is non-fatal
                 self.clear_error()  # the optional probe must not leave a sticky error
@@ -605,7 +622,7 @@ class I2CmicroSD:
 
         Returns ``None`` when the STATUS pre-read fails: substituting 0 would let
         a later nonzero ``op_done`` look like THIS operation's completion, so a
-        transient read error would be reported as success (D1).
+        transient read error would be reported as success.
         """
         st = self.read_status()
         if st is None:
@@ -873,8 +890,8 @@ class I2CmicroSD:
         if pin not in commands:
             self._last_error = MicroSDExpError.INVALID
             return 0xFFFF
-        buf = bytearray(3)
-        if self._write_then_read(bytes([commands[pin]]), 3, buf) < 2:
+        buf = bytearray(2)
+        if self._write_then_read(bytes([commands[pin]]), 2, buf) < 2:
             self._last_error = MicroSDExpError.INVALID
             return 0xFFFF
         if buf[0] == 0xFF and buf[1] == 0xFF:
@@ -1035,7 +1052,9 @@ class I2CmicroSD:
             self._append_mode = False
             self._read_started = False
             self._last_error = MicroSDExpError.OK
-            return False
+            op.kind = OP_CLOSE
+            op.complete = True  # closed here; poll_op() reports OK at once
+            return True
         st = self.read_status()
         if st is None:
             self._last_error = MicroSDExpError.NO_MODULE
@@ -1082,6 +1101,8 @@ class I2CmicroSD:
 
     def poll_op(self, op):
         """One STATUS read: ASYNC_BUSY, ASYNC_OK, module error, or ASYNC_IOERR."""
+        if op.complete:
+            return 0
         st = self.read_status()
         if st is None:
             return ASYNC_IOERR
@@ -1117,6 +1138,9 @@ class I2CmicroSD:
         if not data or not self._file_open or self._async_pending:
             if not self._file_open:
                 self._last_error = MicroSDExpError.NO_FILE
+            return 0
+        if self._read_started:
+            self._last_error = MicroSDExpError.INVALID  # read handle is write-only
             return 0
         if self._append_mode:
             self._last_error = MicroSDExpError.INVALID
@@ -1159,8 +1183,10 @@ class I2CmicroSD:
                 )
             got_bytes = bytes(got)
         except OSError:
+            # A bus error mid-drain is a card-side failure, not an empty answer:
+            # keep it and return nothing. Only a clean drain reports OK.
             self._last_error = MicroSDExpError.CARD_ERR
-            got_bytes = b""
+            return b""
         self._last_error = MicroSDExpError.OK
         return got_bytes
 
@@ -1185,9 +1211,14 @@ class I2CmicroSD:
         # Dedup: only RAM applies, only an explicit save persists, so a
         # redundant apply writes nothing and never churns the EEPROM.
         if pin in self._pin_last_mode and self._pin_last_mode[pin] == mode:
+            self._last_error = MicroSDExpError.OK  # the no-op is still a success
             return True
+        if not self._write(bytes([cmd, mode & 0xFF])):
+            return False
+        # Cache only a confirmed ACK. A NACK (busy bit-bang engine, bus glitch,
+        # module rebooting) must leave the cache alone so the next call retries.
         self._pin_last_mode[pin] = mode
-        return self._write(bytes([cmd, mode & 0xFF]))
+        return True
 
     def save_pin_mode(self):
         """Persist the configured pin modes + I2C address to module EEPROM.
@@ -1593,9 +1624,15 @@ class I2CmicroSD:
         """OPEN_READ + prime the TX stream (0x23 with STOP)."""
         if not self._open_via_cmd(protocol.MICROSDEXP_CMD_OPEN_READ, path):
             return False
-        # Prime the read stream (C++ openRead does this STOP).
+        # Prime the read stream (C++ openRead does this STOP). A prime the
+        # module NACKs must not leave a stream that looks started: report the
+        # failure, release the module's one open file, and keep NO_FILE.
         if not self._write(bytes([protocol.MICROSDEXP_CMD_READ])):
+            self._write(bytes([protocol.MICROSDEXP_CMD_CLOSE_FLUSH]))
+            self._file_open = False
+            self._read_started = False
             self._last_error = MicroSDExpError.NO_FILE
+            return False
         self._read_started = True
         st = self.read_status()
         if st is not None:
@@ -1613,6 +1650,9 @@ class I2CmicroSD:
             return 0
         if not self._file_open:
             self._last_error = MicroSDExpError.NO_FILE
+            return 0
+        if self._read_started:
+            self._last_error = MicroSDExpError.INVALID  # read handle is write-only
             return 0
         if self._append_mode:
             off = 0
@@ -1838,6 +1878,9 @@ class MicroSDExpFile:
 
     def write(self, data):
         if not self._open or self._microSDexp is None:
+            return 0
+        if self.mode == 0:
+            self._microSDexp._last_error = MicroSDExpError.INVALID
             return 0
         n = self._microSDexp.write(bytes(data))
         return n

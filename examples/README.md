@@ -58,6 +58,10 @@ written on `socketpool` so the example has no extra library to copy. Set your
 SSID and password in the file, or put `WEB_SD_SSID` and `WEB_SD_PASSWORD` in
 `settings.toml`. The console prints the address to browse to.
 
+This is a demonstration, not a product: it has no authentication, so anyone on
+the network can read, upload and delete card files. Run it only on a network you
+control, and do not ship it as-is.
+
 ## Notes
 
 * The examples create their own scratch files and most remove them again; the

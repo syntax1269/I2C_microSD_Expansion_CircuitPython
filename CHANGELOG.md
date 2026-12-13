@@ -2,6 +2,29 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.20] - 2026-12-12
+
+### Fixed
+
+- **Error paths keep their error.** `read_now()` and `open_read()` report `OK`
+  only when the call got the bytes it asked for or the module reported the end
+  of the stream; a timeout or a short frame stays a failure.
+- **A pin mode is cached only after the module confirms it.** A rejected
+  `set_pin_mode()` leaves the cache unchanged, so a retry reaches the bus.
+- **A scan adopts only a plausible module.** `begin()` checks the revision, the
+  bounded state and error values, and the product banner before it accepts an
+  address, so a decoy device is skipped.
+- **A write on a read handle is refused** with `INVALID` and no bus transfer.
+- **`begin_close()` on an append handle completes at once**, so its token does
+  not wait for a close that already happened.
+- **ADC reads ask for two bytes**, so a trailing byte cannot reach the next
+  frame.
+
+### Changed
+
+- The web explorer states in its docstring that it has no authentication and is
+  for a network you control.
+
 ## [1.0.19] - 2026-12-08
 
 ### Fixed

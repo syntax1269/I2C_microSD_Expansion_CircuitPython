@@ -42,6 +42,7 @@ class MockI2CDevice:
         self._state = protocol.MICROSDEXP_ST_IDLE
         self._pending_result = 0
         self._committed = 0
+        self._error = protocol.MICROSDEXP_ERR_NONE
         # NUL-terminated 3-line banner (CMD_VERSION / 0x0F).
         self._version = (
             b"v1.0.0\n"
@@ -54,6 +55,10 @@ class MockI2CDevice:
         # Boots with 2026-11-01 00:00:00; keeps advancing once set.
         self._clock = bytes([26, 11, 1, 0, 0, 0])
         self._short_read = 0  # bytes to truncate the next read by (0=off)
+        # Test hooks: NACK one command byte on the write path, or one
+        # repeated-START read, so a bus error can be injected at a chosen point.
+        self.nack_cmds = []
+        self.nack_read_cmds = []
         # CMD_PIN_MODE_READ / 0x1E wire order; 0xFF = pin absent on this board.
         self._pa5_mode = 0
         self._pb2_mode = 0
@@ -85,6 +90,7 @@ class MockI2CDevice:
         return p
 
     def _bump(self, result=None):
+        self._error = protocol.MICROSDEXP_ERR_NONE
         self._op_done = (self._op_done + 1) & 0xFF
         if result is not None:
             self._pending_result = result
@@ -103,7 +109,7 @@ class MockI2CDevice:
         if self._open_mode == "w":
             rx_free = 128
         st = self._state
-        err = protocol.MICROSDEXP_ERR_NONE
+        err = self._error
         out = bytearray(12)
         out[0] = 2  # rev
         out[1] = st
@@ -131,6 +137,9 @@ class MockI2CDevice:
             raise OSError(2, "NACK")  # empty probe -> probe retry
         cmd = payload[start]
         data = bytes(payload[start + 1 : end])
+        if cmd in self.nack_cmds:
+            self.nack_cmds.remove(cmd)
+            raise OSError(3, "NACK injected")
 
         if cmd == protocol.MICROSDEXP_CMD_FILENAME:
             if len(data) > 259:
@@ -205,6 +214,7 @@ class MockI2CDevice:
             if n not in self._files:
                 self._state = protocol.MICROSDEXP_ST_ERROR
                 self._bump(0)
+                self._error = protocol.MICROSDEXP_ERR_OPEN
                 return
             self._open_path = n
             self._open_mode = "r"
@@ -377,6 +387,9 @@ class MockI2CDevice:
             in_end = len(in_buffer)
         cmd = out_buffer[out_start] if out_end - out_start >= 1 else None
         want = in_end - in_start
+        if cmd in self.nack_read_cmds:
+            self.nack_read_cmds.remove(cmd)
+            raise OSError(3, "NACK injected (read)")
 
         if cmd == protocol.MICROSDEXP_CMD_STATUS:
             data = self._status_bytes()
