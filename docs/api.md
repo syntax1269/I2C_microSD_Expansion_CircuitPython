@@ -68,6 +68,10 @@ string and need no length argument. Use the streaming API for large files.
 length=None)`, `bitbang_execute(profile)`, `bitbang_clear()`,
 `show_neopixels(pin, grb, pixel_count=None)`.
 
+`mode` is `0..4`; any other value is refused with `INVALID` and no bus traffic.
+`bitbang_set_mode()` accepts only PA5, PB2 and PB3, the pins the engine drives.
+`bitbang_clear()` returns `True` on ACK and `False` on NACK.
+
 PA0 is digital-only; PB3 is a threshold output rather than true PWM. PA1 and
 PA4 support true PWM when they are present on your board variant.
 
@@ -82,7 +86,10 @@ with `INVALID` on a short frame. `set_clock_time(...)` is a deprecated alias
 of `set_clock()`. The clock keeps advancing once set; the boot default is
 `2026-11-01 00:00:00`.
 
-`reboot()`, `format(mode=0)` (destructive, up to 300 s).
+`reboot()` returns `True` on ACK and `False` on NACK; it also releases the host
+file state, because the reset closes whatever the module had open.
+`format(mode=0)` is destructive and takes up to 300 s; `mode` is `0` (auto) or
+`1` (force FAT), and any other value is refused with `INVALID` before the bus.
 
 ## `CardInfo`
 

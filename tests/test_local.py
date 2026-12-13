@@ -11,7 +11,15 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 from mock_module import MockI2CDevice
-from i2c_microsd_module import I2CmicroSD, MicroSDExpError, AsyncOp, ASYNC_BUSY, config, protocol
+from i2c_microsd_module import (
+    I2CmicroSD,
+    MicroSDExpError,
+    AsyncOp,
+    ASYNC_BUSY,
+    ASYNC_IOERR,
+    config,
+    protocol,
+)
 
 
 FIRMWARE_BANNER = (
@@ -946,6 +954,249 @@ def test_error_slot_needs_no_instance_dict():
     print("test_error_slot_needs_no_instance_dict PASS")
 
 
+def test_poll_op_is_single_consumer():
+    """A finished token latches its answer; a repeat poll reads no STATUS."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    op = AsyncOp()
+    assert b.begin_open_write("LATCH.TXT", op)
+    assert b.poll_op(op) == 0
+    assert op.complete and op.result == 0
+
+    # A second poll must not read a frame: with STATUS NACKed it still answers
+    # the latched code instead of ASYNC_IOERR, and never a later op's error.
+    b._device.nack_read_cmds = [protocol.MICROSDEXP_CMD_STATUS]
+    assert b.poll_op(op) == 0
+    assert b.poll_op(op) == 0
+    # The NACK is still queued, so neither poll opened a STATUS frame: a fresh
+    # read would have consumed it and answered ASYNC_IOERR instead.
+    assert b._device.nack_read_cmds == [protocol.MICROSDEXP_CMD_STATUS]
+    assert b.close()
+    print("test_poll_op_is_single_consumer PASS")
+
+
+def test_poll_op_latches_failure():
+    """A failed op reports the same error on every poll of its token."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    op = AsyncOp()
+    assert b.begin_open_read("MISSING.TXT", op)  # the mock answers ERR_OPEN
+    assert b.poll_op(op) == protocol.MICROSDEXP_ERR_OPEN
+    assert op.complete and op.result == protocol.MICROSDEXP_ERR_OPEN
+    assert not b.file_open and not b._read_started
+    b._device.nack_read_cmds = [protocol.MICROSDEXP_CMD_STATUS]
+    assert b.poll_op(op) == protocol.MICROSDEXP_ERR_OPEN
+    print("test_poll_op_latches_failure PASS")
+
+
+def test_poll_op_status_read_failure_keeps_op_pending():
+    """A failed repeated-START read leaves the async open pending, not open."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    op = AsyncOp()
+    assert b.begin_open_write("IOERR.TXT", op)
+    b._device.nack_read_cmds = [protocol.MICROSDEXP_CMD_STATUS]
+    assert b.poll_op(op) == ASYNC_IOERR
+    assert not op.complete
+    assert b._async_pending and b.file_open
+    # The next poll sees the real completion and consumes it exactly once.
+    assert b.poll_op(op) == 0
+    assert op.complete and not b._async_pending and b.file_open
+    assert b.write(b"x") == 1
+    assert b.close()
+    print("test_poll_op_status_read_failure_keeps_op_pending PASS")
+
+
+def test_poll_op_across_op_done_wraparound():
+    """Completion is op_done != baseline, so 0xFF -> 0x00 is a finish."""
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    dev._op_done = 0xFF
+    op = AsyncOp()
+    assert b.begin_open_write("WRAP.TXT", op)
+    assert op.done_before == 0xFF, op.done_before
+    assert dev._op_done == 0x00, dev._op_done  # advanced and wrapped
+    assert op.done_before != dev._op_done
+    assert b.poll_op(op) == 0
+    assert op.complete and op.result == 0
+    assert not b._async_pending  # the wrap counted as a completion, once
+    print("test_poll_op_across_op_done_wraparound PASS")
+
+
+def test_async_open_read_prime_nack_is_not_success():
+    """A NACKed prime in poll_op leaves no stream and reports a failure."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    assert b.open_write("APRIME.TXT")
+    assert b.write(b"hello") == 5
+    assert b.close()
+
+    op = AsyncOp()
+    assert b.begin_open_read("APRIME.TXT", op)
+    b._device.nack_cmds = [protocol.MICROSDEXP_CMD_READ]
+    assert b.poll_op(op) == ASYNC_IOERR
+    assert op.complete and op.result == ASYNC_IOERR
+    assert not b.file_open and not b._read_started
+    assert b.last_error == MicroSDExpError.NO_FILE
+    print("test_async_open_read_prime_nack_is_not_success PASS")
+
+
+def test_format_mode_is_validated():
+    """Only 0 and 1 reach the wire; a negative mode used to arrive as 0xFF."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    dev = b._device
+    before = dev._op_done
+    for bad in (-1, 2, 255, 1.0, "0", True, None):
+        assert not b.format(bad), bad
+        assert b.last_error == MicroSDExpError.INVALID, bad
+        op = AsyncOp()
+        assert not b.begin_format(bad, op), bad
+        assert b.last_error == MicroSDExpError.INVALID, bad
+    assert dev._op_done == before, "an invalid mode reached the bus"
+    op = AsyncOp()
+    assert b.begin_format(0, op)
+    assert b.poll_op(op) == 0
+    assert b.format(0)
+    print("test_format_mode_is_validated PASS")
+
+
+def test_pin_mode_and_bitbang_pin_are_validated():
+    """Out-of-range modes and unwired bit-bang pins never reach the bus."""
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    before = dev._op_done
+    for bad in (-1, 5, 255, 1.0, "0", None):
+        assert not b.set_pin_mode(protocol.MICROSDEXP_PIN_PB2, bad), bad
+        assert b.last_error == MicroSDExpError.INVALID, bad
+    assert dev._op_done == before, "an invalid mode reached the bus"
+    assert dev._pb2_mode == 0
+
+    for pin in (protocol.MICROSDEXP_PIN_PA0, protocol.MICROSDEXP_PIN_PA1,
+                protocol.MICROSDEXP_PIN_PA4, 7, 99):
+        assert not b.bitbang_set_mode(pin), pin
+        assert b.last_error == MicroSDExpError.INVALID, pin
+    assert dev._op_done == before
+    for pin in (protocol.MICROSDEXP_PIN_PA5, protocol.MICROSDEXP_PIN_PB2,
+                protocol.MICROSDEXP_PIN_PB3):
+        assert b.bitbang_set_mode(pin), pin
+        assert dev._bb_pin == pin
+    print("test_pin_mode_and_bitbang_pin_are_validated PASS")
+
+
+def test_bitbang_clear_and_reboot_report_result():
+    """Both transmit-only commands answer True on ACK and False on NACK."""
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.bitbang_buffer(0, b"\x01\x02")
+    assert b.bitbang_clear() is True
+    assert b.last_error == MicroSDExpError.OK
+    assert dev._bb_len == 0
+
+    dev.nack_cmds = [protocol.MICROSDEXP_CMD_BITBANG_CLEAR]
+    assert b.bitbang_clear() is False
+    assert b.last_error == MicroSDExpError.NO_MODULE
+
+    assert b.reboot() is True
+    assert b.last_error == MicroSDExpError.OK
+    dev.nack_cmds = [protocol.MICROSDEXP_CMD_REBOOT]
+    assert b.reboot() is False
+    assert b.last_error == MicroSDExpError.NO_MODULE
+    print("test_bitbang_clear_and_reboot_report_result PASS")
+
+
+def test_path_mode_and_read_are_validated():
+    """Embedded NULs, unknown open modes and negative reads are refused."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+
+    for bad in ("BAD\x00NAME.TXT", "/a\x00", "\x00"):
+        assert not b.valid_path(bad), bad
+        assert b.last_error == MicroSDExpError.INVALID, bad
+        assert b.open(bad, "w") is None, bad
+        assert b.last_error == MicroSDExpError.INVALID, bad
+    assert b.file_open is False
+
+    for mode in ("x", "", 1, None):  # only the first char counts; "rw" is "r"
+        assert b.open("OK.TXT", mode) is None, mode
+        assert b.last_error == MicroSDExpError.INVALID, mode
+    assert b.file_open is False
+
+    assert b.open_write("OK.TXT")
+    for bad in (-1, -255):
+        # clear_error() first: a stale INVALID from the call before would make
+        # the next assert pass even if the guard were missing.
+        b.clear_error()
+        assert b.read(bad) == b"", bad
+        assert b.last_error == MicroSDExpError.INVALID, bad
+        assert b.read_now(bad) == b"", bad
+        assert b.last_error == MicroSDExpError.INVALID, bad
+    assert b.write(b"AB") == 2
+    assert b.close()
+    print("test_path_mode_and_read_are_validated PASS")
+
+
+def test_state_cleanup_is_centralized():
+    """A closed or failed handle leaves no file state behind, in any path."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+
+    def assert_clean(label):
+        assert not b._file_open, label
+        assert not b._append_mode, label
+        assert not b._read_started, label
+        assert not b._async_pending, label
+        assert b._written == 0 and b._base_written == 0, label
+
+    # A failed synchronous open.
+    assert not b.open_read("NOPE.TXT")
+    assert_clean("failed open_read")
+
+    # An append handle that is closed.
+    assert b.open_append("APP.TXT")
+    assert b.write(b"x") == 1
+    assert b.close()
+    assert_clean("closed append")
+
+    # A card error during a drain drops the stream with the state.
+    assert b.open_write("CE.TXT")
+    assert b.write(b"DATA") == 4
+    assert b.close()
+    assert b.open_read("CE.TXT")
+    b._device._state = protocol.MICROSDEXP_ST_ERROR
+    assert b.read(4) == b""
+    assert b.last_error == MicroSDExpError.CARD_ERR
+    assert_clean("card error in read")
+    b._device._state = protocol.MICROSDEXP_ST_IDLE
+
+    # reset_async_state() clears the append mode too, not just the handle.
+    assert b.open_append("APP2.TXT")
+    b.reset_async_state()
+    assert_clean("reset_async_state")
+    print("test_state_cleanup_is_centralized PASS")
+
+
+def test_legacy_op_result_failure_is_not_success():
+    """A result read that fails after a good op is a failure, not (0, 0)."""
+    b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
+    assert b.begin()
+    assert b.write_text("L.TXT", "abc")
+
+    # The op completes, but its answer frame cannot be read.
+    b._op_done_before = lambda: 3
+    b.wait_for_op_complete = lambda *args, **kwargs: 0
+    b.read_status = lambda: None
+    err, res = b._legacy_op(protocol.MICROSDEXP_CMD_FILE_SIZE, "L.TXT", want_result=True)
+    assert (err, res) == (103, 0), (err, res)
+    assert b.last_error == MicroSDExpError.NO_MODULE
+    assert b.file_size_checked("L.TXT") == (False, 0)
+    assert b.exists_checked("L.TXT") == (False, False)
+    print("test_legacy_op_result_failure_is_not_success PASS")
+
+
 if __name__ == "__main__":
     test_begin()
     test_roundtrip_64k()
@@ -983,6 +1234,17 @@ if __name__ == "__main__":
     test_read_now_keeps_card_error()
     test_open_read_prime_nack_is_not_success()
     test_pin_mode_retries_after_nack()
+    test_poll_op_is_single_consumer()
+    test_poll_op_latches_failure()
+    test_poll_op_status_read_failure_keeps_op_pending()
+    test_poll_op_across_op_done_wraparound()
+    test_async_open_read_prime_nack_is_not_success()
+    test_format_mode_is_validated()
+    test_pin_mode_and_bitbang_pin_are_validated()
+    test_bitbang_clear_and_reboot_report_result()
+    test_path_mode_and_read_are_validated()
+    test_state_cleanup_is_centralized()
+    test_legacy_op_result_failure_is_not_success()
     print("ALL PASS")
 
 

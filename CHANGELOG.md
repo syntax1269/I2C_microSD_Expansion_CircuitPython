@@ -2,6 +2,45 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.21] - 2026-12-13
+
+### Fixed
+
+- **A finished async operation is latched on its token.** `poll_op()` now sets
+  `op.complete` and the code that finished the operation, so polling the same
+  `AsyncOp` again returns that answer instead of reading a later operation's
+  STATUS frame. A STATUS read that fails answers `ASYNC_IOERR` and leaves the
+  operation pending, so the next poll can still see it finish.
+- **A failed async read prime is not a success.** The `begin_open_read()` path
+  checks the repeated-START `READ` that primes the stream. A NACK releases the
+  module's one open file, clears the stream and answers `ASYNC_IOERR` with
+  `NO_FILE`, instead of leaving a handle that looks readable.
+- **`format()` and `begin_format()` reject an invalid mode.** A negative value
+  passed the old `mode > 1` check and reached the wire as `255`; only `0`
+  (auto) and `1` (force FAT) are accepted now.
+- **`bitbang_set_mode()` accepts only the pins the engine drives** (PA5, PB2,
+  PB3). Any other pin is refused with `INVALID` and no bus traffic.
+- **`bitbang_clear()` and `reboot()` return a result.** Both answer `True` on
+  ACK and `False` on NACK; `reboot()` also releases the host file state,
+  because the reset closes whatever the module had open.
+- **`valid_path()` rejects an embedded NUL**, and `read()` / `read_now()`
+  refuse a negative count with `INVALID` before any bus traffic.
+- **`set_pin_mode()` rejects an out-of-range mode** (`0..4`), and `open()`
+  refuses an unknown or non-string mode with `INVALID` instead of returning
+  `None` silently.
+- **File-state cleanup lives in one place.** A close, a failed open, a card or
+  bus error and a module reset all clear the handle, the append mode, the
+  primed read stream and the pending async operation together.
+- **A legacy operation whose result cannot be read is a failure.**
+  `_legacy_op()` reports the failed STATUS read instead of success with a
+  result of `0`, so `exists()` and `file_size()` no longer answer "not found"
+  or "size 0" for a result they never read.
+
+### Changed
+
+- `AsyncOp` carries `result` beside `complete`, so one token reports one
+  answer.
+
 ## [1.0.20] - 2026-12-12
 
 ### Fixed

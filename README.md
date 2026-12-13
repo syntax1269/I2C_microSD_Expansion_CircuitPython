@@ -513,10 +513,13 @@ while microSDexp.poll_op(op) == ASYNC_BUSY:
 
 `begin_open_write`, `begin_open_read`, `begin_close`, `begin_format` and
 `begin_query` submit a command and return immediately. `poll_op()` performs one
-STATUS read (`ASYNC_BUSY`, `ASYNC_OK`, or a module error code). `write_now()`
-and `read_now()` move only what fits right now — zero/empty means "try again",
-not failure. `committed_bytes()` reports the commit counter. Only one async
-operation may be pending at a time.
+STATUS read (`ASYNC_BUSY`, `ASYNC_OK`, or a module error code). A token is
+single-consumer: the frame that finishes the operation is latched on it, so a
+second `poll_op()` on the same `AsyncOp` returns the same code and reads no
+further frame. A failed STATUS read answers `ASYNC_IOERR` and leaves the
+operation pending. `write_now()` and `read_now()` move only what fits right
+now — zero/empty means "try again", not failure. `committed_bytes()` reports
+the commit counter. Only one async operation may be pending at a time.
 
 No compile-time flag is needed (unlike the Arduino port); the blocking methods
 remain available and unchanged. See `nonblocking_write.py`.
