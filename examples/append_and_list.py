@@ -19,7 +19,7 @@ rows in this example fit one chunk. ``close()`` on an append handle is still
 called here, because closing what you opened is a habit worth keeping.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 Run it twice: the second run appends to the same file and the listing shows

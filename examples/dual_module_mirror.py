@@ -21,7 +21,7 @@ Addresses
     only one module is connected.
 
 What you need
-    * two modules, each with a FAT16/FAT32 card,
+    * two modules, each with a FAT16/FAT32/exFAT card,
     * both wired to the same SDA/SCL/GND/power,
     * module B re-addressed to 0x6C (provisioning below).
 

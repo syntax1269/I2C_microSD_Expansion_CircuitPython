@@ -21,6 +21,8 @@ identical across Arduino (`MicroSDExpError`), CircuitPython
 | 7 | `OVERFLOW` | Module buffers full |
 | 8 | `TIMEOUT` | Operation timed out |
 | 9 | `NO_CARD` | No card inserted |
+| 10 | `UNSUPPORTED` | Module does not implement the command |
+| 11 | `WRONG_MODE` | Module storage mode does not permit this call |
 
 `lastError()` (Arduino), `last_error` (Python) and `fileOpen()` / `file_open`
 expose the most recent result and whether a file is currently open.
@@ -75,7 +77,7 @@ cannot hide.
 | Small file OK, large file truncates | Brown-out under SD write load | Power the module from one supply only; use short, decoupled wiring |
 | `TIMEOUT` | Bus too slow for the operation | Lower speed to 100/400 kHz, or raise the timeout (remember timeout scaling) |
 | `OVERFLOW` | Writing faster than the module can commit | Slow down; the library flow-paces automatically — treat NACK as flow control |
-| Card not mounted | exFAT card, or unformatted card | Call `format()` once — the module rebuilds the FAT in place; check `CARD_INFO.mounted` and `fat_type` |
+| Card not mounted | Unformatted or unsupported filesystem | Call `format(0)` once; use `format(2)` to force exFAT (card at least 512 MiB); check `CARD_INFO.mounted` and `fat_type` |
 | `NO_CARD` | No card inserted | Insert a card; `cardPresent()` / `card_present()` reports the state |
 | `OPEN_FAIL` on a path | Path too long, or illegal characters | Enforce ≤259 chars; use `/` separators; check trailing-`/` directory semantics |
 | Read returns stale / short data | Didn't wait for `opDone` to advance | Capture `opDone` before submit and poll STATUS |

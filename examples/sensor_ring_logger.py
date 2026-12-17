@@ -20,7 +20,7 @@ the ring's slack (128 samples = 256 ms), samples are dropped and counted
 instead of quietly shifting the timeline.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 Expected output

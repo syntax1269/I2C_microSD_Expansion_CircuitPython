@@ -27,6 +27,7 @@ from .module import (
     Capabilities,
     DirEntry,
     I2CmicroSD,
+    I2CSDBlockDev,
     StatusFrame,
     open_file,
     AsyncOp,
@@ -34,10 +35,11 @@ from .module import (
     ASYNC_BUSY,
     ASYNC_IOERR,
 )
+from .vfs import I2CmicroSDVfs
 from . import protocol
 from . import config
 
-__version__ = "1.0.21"
+__version__ = "1.0.23"
 __repo__ = "https://github.com/syntax1269/I2C_microSD_Expansion_CircuitPython"
 
 __all__ = [
@@ -47,6 +49,8 @@ __all__ = [
     "Capabilities",
     "DirEntry",
     "I2CmicroSD",
+    "I2CSDBlockDev",
+    "I2CmicroSDVfs",
     "StatusFrame",
     "open_file",
     "AsyncOp",

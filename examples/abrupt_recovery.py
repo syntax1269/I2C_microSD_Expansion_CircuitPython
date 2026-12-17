@@ -20,7 +20,7 @@ Why seven seconds?
     one a real crash would take.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 The example is read-mostly: it creates two scratch files and removes them at

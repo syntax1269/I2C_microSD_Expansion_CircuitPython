@@ -15,7 +15,7 @@ Why a pattern and a CRC?
     size check hides.
 
 What you need
-    * the module, a FAT16/FAT32 card with at least a few free MB,
+    * the module, a FAT16/FAT32/exFAT card with at least a few free MB,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 Expected output

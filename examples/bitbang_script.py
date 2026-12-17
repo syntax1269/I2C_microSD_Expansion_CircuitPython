@@ -37,7 +37,7 @@ import busio
 
 from i2c_microsd_module import I2CmicroSD, protocol
 
-# PA5 is the usual expansion pin; PB2 and PB3 work the same way.
+# PA5 is the usual pin; IDs 2 and 3 (PB2/PB3 or PA6/PA7) work the same way.
 BB_PIN = protocol.MICROSDEXP_PIN_PA5
 BUS_HZ = 400000
 

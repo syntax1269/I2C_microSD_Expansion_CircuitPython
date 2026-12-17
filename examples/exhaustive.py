@@ -25,7 +25,7 @@ DESTRUCTIVE STEP
     after itself.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 A note on the address change
@@ -138,7 +138,7 @@ adc = module.adc_pa5()
 check(adc != 0xFFFF, 0x18, "ADC_READ_PA5", "%d" % adc)
 module.raw_write(protocol.MICROSDEXP_CMD_PA5_SET_MODE, bytes([0]))
 
-# PB3 has no ADC on this hardware and must answer with the sentinel.
+# The legacy ID 3 ADC read command has no channel and answers 0xFF.
 pb3 = module.raw_read(protocol.MICROSDEXP_CMD_ADC_READ_PB3, 1)
 check(pb3 == b"\xff", 0x19, "ADC_READ_PB3", pb3.hex())
 
@@ -152,7 +152,7 @@ check(status is not None and status.rev == 2 and status.state < 8
       "state=%d rxFree=%d" % (status.state, status.rx_free))
 
 info = module.card_info()
-check(info is not None and info.mounted == 1 and info.fat_type in (16, 32)
+check(info is not None and info.mounted == 1 and info.fat_type in (12, 16, 32, 64)
       and info.sck_hz > 0, 0x29, "CARD_INFO",
       "mounted=%d fat=%d" % (info.mounted, info.fat_type) if info else "none")
 
@@ -175,10 +175,15 @@ e4 = module.raw_write(protocol.MICROSDEXP_CMD_PA5_CONTROL, bytes([1]))
 check(e1 and e2 and e3 and not e4, 0x11, "PA5_CONTROL", "out ACK, input NACK")
 module.raw_write(protocol.MICROSDEXP_CMD_PA5_SET_MODE, bytes([0]))
 
+caps = module.capabilities()
+pb2_mask = (caps.pin_mode_mask(protocol.MICROSDEXP_PIN_PB2)
+            if caps is not None else 0x0F)
+pb3_mask = (caps.pin_mode_mask(protocol.MICROSDEXP_PIN_PB3)
+            if caps is not None else 0x0F)
 ok = all(module.raw_write(protocol.MICROSDEXP_CMD_PB2_SET_MODE, bytes([m]))
-         for m in range(4))
-rejected = not module.raw_write(protocol.MICROSDEXP_CMD_PB2_SET_MODE, bytes([4]))
-check(ok and rejected, 0x12, "PB2_SET_MODE", "0-3 ACK, 4 NACK")
+         == bool(pb2_mask & (1 << m)) for m in range(5))
+rejected = not module.raw_write(protocol.MICROSDEXP_CMD_PB2_SET_MODE, bytes([5]))
+check(ok and rejected, 0x12, "PB2_SET_MODE", "capability mask 0x%02X" % pb2_mask)
 e1 = module.raw_write(protocol.MICROSDEXP_CMD_PB2_SET_MODE, bytes([0]))
 e2 = module.raw_write(protocol.MICROSDEXP_CMD_PB2_CONTROL, bytes([1]))
 e3 = module.raw_write(protocol.MICROSDEXP_CMD_PB2_SET_MODE, bytes([2]))
@@ -187,9 +192,9 @@ check(e1 and e2 and e3 and not e4, 0x13, "PB2_CONTROL", "out ACK, input NACK")
 module.raw_write(protocol.MICROSDEXP_CMD_PB2_SET_MODE, bytes([0]))
 
 ok = all(module.raw_write(protocol.MICROSDEXP_CMD_PB3_SET_MODE, bytes([m]))
-         for m in range(4))
-rejected = not module.raw_write(protocol.MICROSDEXP_CMD_PB3_SET_MODE, bytes([4]))
-check(ok and rejected, 0x14, "PB3_SET_MODE", "0-3 ACK, 4 NACK")
+         == bool(pb3_mask & (1 << m)) for m in range(5))
+rejected = not module.raw_write(protocol.MICROSDEXP_CMD_PB3_SET_MODE, bytes([5]))
+check(ok and rejected, 0x14, "PB3_SET_MODE", "capability mask 0x%02X" % pb3_mask)
 e1 = module.raw_write(protocol.MICROSDEXP_CMD_PB3_SET_MODE, bytes([0]))
 e2 = module.raw_write(protocol.MICROSDEXP_CMD_PB3_CONTROL, bytes([1]))
 e3 = module.raw_write(protocol.MICROSDEXP_CMD_PB3_SET_MODE, bytes([2]))
@@ -299,13 +304,14 @@ check(module.rmdir(DIR), 0x0A, "REMOVE_DIR", DIR)
 # ---------------------------------------------------------------------------
 # Optional destructive step: FORMAT.
 #
-# The mode gate is always tested (mode 2 must be NACKed); the actual format
+# The mode gate is always tested (mode 3 must be NACKed); the actual format
 # only runs when WIPE_CARD is True.
 # ---------------------------------------------------------------------------
-check(not module.raw_write(protocol.MICROSDEXP_CMD_FORMAT, bytes([2])),
-      0x28, "FORMAT-gate", "mode 2 NACK")
+check(not module.raw_write(protocol.MICROSDEXP_CMD_FORMAT, bytes([3])),
+      0x28, "FORMAT-gate", "mode 3 NACK")
 if WIPE_CARD:
-    check(module.format(0), 0x28, "FORMAT-submit", "mode 0")
+    check(module.format(0), 0x28, "FORMAT-submit",
+          "mode 0 (auto: FAT16/FAT32 <=32 GiB, exFAT above; mode 2 forces exFAT)")
     mounted = False
     for _ in range(20):
         info = module.card_info()

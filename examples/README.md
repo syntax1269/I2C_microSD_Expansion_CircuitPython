@@ -37,6 +37,7 @@ just what it calls, but why, and which mistake it is avoiding.
 | 17 | `sweep.py` | What your wiring sustains at 100 kHz / 400 kHz / 1 MHz |
 | 18 | `exhaustive.py` | The full command-table acceptance test |
 | 19 | `Webi2cmicroSD.py` | A Wi-Fi file browser: listing, upload, download, delete, JSON API |
+| 20 | `three_ways.py` | Direct file API, `I2CmicroSDVfs` facade, and raw sectors via `I2CSDBlockDev` |
 
 ## Which file API should I use?
 
@@ -47,6 +48,17 @@ just what it calls, but why, and which mistake it is avoiding.
 * **A main loop that must not block** — the submit/poll API in
   `nonblocking_write.py`, optionally behind a ring buffer as in
   `sensor_ring_logger.py`.
+* **VFS-style calls over the same driver** — `I2CmicroSDVfs` in
+  `three_ways.py`, which also shows raw 512-byte sector access with
+  `I2CSDBlockDev` and how capability byte 21 reports the active mode.
+
+`three_ways.py` switches to raw mode only when the capability bits advertise
+it and keeps raw writes disabled by default (`ALLOW_RAW_WRITE = False`). While
+raw mode is active the module file API is disabled (`WRONG_MODE`) and the host
+owns the card; only one side owns the filesystem at a time. Raw mode persists
+in module EEPROM across power cycles. The example mounts no host filesystem,
+so it restores file mode in a `finally` block; if you mount a host filesystem
+on `I2CSDBlockDev`, unmount and sync it before calling `set_block_mode(0)`.
 
 ## The web browser example
 

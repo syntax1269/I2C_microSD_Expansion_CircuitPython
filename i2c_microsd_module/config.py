@@ -14,17 +14,23 @@ DEFAULT_ADDRESS = 0x6E
 # library never changes it: the bus belongs to the caller).
 DEFAULT_SCL_HZ = 400000
 
-# Host write chunk size. Module buffers are 128 B; 64 B stays inside every
-# CircuitPython I2C transaction buffer (RP2040/nRF/ESP32-S3).
+# Safe fallback write chunk. 64 B stays inside every CircuitPython I2C
+# transaction buffer (RP2040/nRF/ESP32-S3). Once capabilities are read, the
+# driver raises this to the advertised RX block size, capped at
+# WRITE_CHUNK_MAX (a 516 B RX block uses 512 B transactions).
 CHUNK_BYTES = 64
-# Bytes requested per READ drain. The module buffers up to 256 B across
-# both TX buffers; busio sizes transactions per call, but a port that
-# caps a single transfer lower (e.g. nRF at 255) is handled by an
-# automatic 128 B fallback in microSDexp.read().
+WRITE_CHUNK_MAX = 512
+# Bytes requested per READ drain. The module has two 512 B TX buffers
+# (1024 B staged); once capabilities are read the automatic chunk becomes
+# min(READ_CHUNK_MAX, 2 * txBlockBytes). A port that caps a single transfer
+# lower (e.g. nRF at 255) is handled by the 128 B fallback in read().
 READ_CHUNK_BYTES = 256
+READ_CHUNK_MAX = 1024
 
 POLL_MS = 10
-FLOW_POLL_MS = 2
+FLOW_POLL_MS = 1
+# Pause while the module stages the next READ block.
+READ_POLL_MS = 1
 
 OP_TIMEOUT_MS = 15000
 COMMIT_TIMEOUT_MS = 30000

@@ -127,8 +127,8 @@ effective = max(base, base * 100000 / scl_hz)
 and below 50 kHz it is doubled; the ceiling is 120 s. The point: the module's
 work does not track the bus clock, so the timeout must never shrink below the
 fixed floor.
-`FORMAT` uses its own 300 s budget because rebuilding a FAT table on a large card
-takes tens of seconds.
+`FORMAT` uses its own 300 s budget because rebuilding a filesystem on a large
+card takes tens of seconds.
 
 ## Abrupt recovery: what happens after the host disappears
 

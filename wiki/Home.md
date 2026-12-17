@@ -15,7 +15,7 @@ rather write your own driver.
 | Write my own I²C driver | [Direct I²C Guide](Direct-I2C-Guide.md) |
 | Raw file read/write | [File Operations](File-Operations.md) |
 | Completion / polling | [Status and Polling](Status-and-Polling.md) |
-| PA5 / PB2 / PB3 | [Expansion Pins](Expansion-Pins.md) |
+| PA5 / PB2 / PB3 or PA5 / PA6 / PA7 | [Expansion Pins](Expansion-Pins.md) |
 | WS2812B / scripts | [Bit-Bang Engine](Bit-Bang-Engine.md) |
 | Decode an error | [Error Codes](Error-Codes.md) |
 
@@ -34,7 +34,7 @@ with microSDexp.open("HELLO.TXT", "w") as f:
     f.write(b"HELLO-WORLD")        # close() commits to the card
 ```
 
-The module is an I²C peripheral at `0x6E` that owns the FAT filesystem. One
+The module is an I²C peripheral at `0x6E` that owns the FAT16/FAT32/exFAT filesystem. One
 command byte plus optional payload per transaction; reads use a repeated START.
 The critical rule: **an ACK is not a commit** — poll the STATUS `opDone` counter
 and `result` latch before trusting a write. See

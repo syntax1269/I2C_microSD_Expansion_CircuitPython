@@ -11,8 +11,8 @@ It shows the whole life cycle of a file:
 
 What you need
     * an I²C microSD Expansion module,
-    * a microSD card formatted FAT16 or FAT32 (the module can format an
-      exFAT card in place if yours is new — see ``one_shot_files.py``),
+    * a microSD card formatted FAT16, FAT32 or exFAT (the module can format
+      an unformatted or unknown card in place — see ``one_shot_files.py``),
     * four wires: SDA, SCL, GND and 3.3 V (or 5 V — one, never both).
 
 What you will see on the serial console

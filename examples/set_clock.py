@@ -13,7 +13,7 @@ real time, for example from Wi-Fi or a GPS fix) and file listings on a PC
 will show sensible dates instead of the module's default.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 Notes

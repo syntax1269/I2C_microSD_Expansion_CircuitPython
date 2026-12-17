@@ -23,7 +23,7 @@ returns ``(ok, value)`` so the two cases can be handled differently - which
 matters when the difference is a wiring fault rather than a first boot.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 Run it twice: the first run creates defaults, the second loads them and then

@@ -15,10 +15,11 @@ Why the module plays the pattern
 
 Wiring
     * sensor (or potentiometer) -> PA5, if you want a real threshold,
-    * LED + 330 ohm -> PB2 and GND, or a scope probe on PB2.
+    * LED + 330 ohm -> ID 2 (PB2 or PA6, depending on layout) and GND,
+      or a scope probe on that pin.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 Expected output

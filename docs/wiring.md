@@ -16,8 +16,8 @@ level shifter is required.
   card draws short current peaks during writes.
 - The module has **3.3 kΩ pull-ups** fitted. Remove them via the underside trace
   cut if your host provides its own.
-- Expansion pins PA5, PB2, PB3 are 3.3 V logic; a 5 V WS2812B strip needs a
-  level shifter on DIN.
+- Expansion pins are 3.3 V logic; a 5 V WS2812B strip needs a level shifter on
+  DIN.
 
 ## Creating the bus
 
@@ -61,21 +61,31 @@ southbridge uses Synopsys DesignWare I²C and is unaffected. See
 
 ## Expansion pins
 
-| Signal | Pin ID | Capability |
-|---|---|---|
-| PA5 | 5 | Digital out, PWM, 12-bit ADC |
-| PB2 | 2 | Digital out, PWM |
-| PB3 | 3 | Digital out (no ADC) |
+The board layout determines the pin names and valid modes. Read them from the
+`CAPABILITIES` frame (`capabilities()`), not from the logical ID alone.
 
-IDs 0 (PA0, digital), 1 (PA1, digital/PWM) and 4 (PA4, digital/PWM/ADC) are
-also usable. ID `7` is reserved.
+| Logical ID | Three-pin layout | Six-pin layout | Valid modes |
+|---|---|---|---|
+| `5` | PA5 | PA5 | all five modes; ADC read (`0x18`) |
+| `2` | PB2 | PA6 | three-pin: digital + PWM; six-pin: digital + analog input, no PWM |
+| `3` | PB3 | PA7 | three-pin: digital + threshold PWM; six-pin: digital + analog input, no PWM |
+| `0` | absent | PA0 | digital only |
+| `1` | absent | PA1 | digital + PWM |
+| `4` | absent | PA4 | all five modes; ADC read (`0x34`) |
 
-Import the IDs from `i2c_microsd_module.protocol` as `MICROSDEXP_PIN_PA5`,
-`MICROSDEXP_PIN_PB2`, `MICROSDEXP_PIN_PB3`.
+ID `7` is reserved. Modes are `0` digital output, `1` PWM output, `2` digital
+input, `3` input with pull-up and `4` analog input. PA6 and PA7 accept analog
+input mode but have no ADC read command in this protocol. Import the IDs from
+`i2c_microsd_module.protocol` as `MICROSDEXP_PIN_PA5`, `MICROSDEXP_PIN_PB2`,
+`MICROSDEXP_PIN_PB3`, `MICROSDEXP_PIN_PA0`, `MICROSDEXP_PIN_PA1` and
+`MICROSDEXP_PIN_PA4`.
 
 ## Before you start
 
-If the card is unformatted or came as exFAT (common above 32 GB), call `format()` once from your sketch — the module rebuilds the FAT in place, with no PC. Then verify the module answers at `0x6E`
-with an I²C scanner, and check `version()` / `card_info()` from code before
-writing anything. See [Expansion Pins](../wiki/Expansion-Pins.md) for raw pin
-commands.
+If the card is unformatted or unknown, call `format(0)` once from your sketch —
+the module rebuilds the filesystem in place, with no PC. Mode `0` selects
+FAT16/FAT32 on cards up to 32 GiB and exFAT above 32 GiB; `format(1)` forces
+FAT and `format(2)` forces exFAT (card at least 512 MiB). Then verify the module
+answers at `0x6E` with an I²C scanner, and check `version()` / `card_info()`
+from code before writing anything. See [Expansion Pins](../wiki/Expansion-Pins.md)
+for raw pin commands.

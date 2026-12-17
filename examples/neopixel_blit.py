@@ -53,7 +53,7 @@ if not microSDexp.begin():
 # you call save_pin_mode()), so this is safe to repeat at every boot.
 # ---------------------------------------------------------------------------
 if not microSDexp.set_pin_mode(NEO_PIN, 0):
-    raise SystemExit("neopixel_blit: set_pin_mode failed - use PA5, PB2 or PB3")
+    raise SystemExit("neopixel_blit: set_pin_mode failed - use PA5, or ID 2/3 (PB2/PB3 or PA6/PA7)")
 time.sleep(0.150)  # let the pin settle before the first frame
 
 # Clear stale workspace bytes so a short frame cannot inherit old pixels.

@@ -155,7 +155,7 @@ wait on `STATUS.result` reaching the committed-byte target. Full detail is in
 | `FILE_SIZE` returns 0 | Read `result` before op completed | Poll STATUS first; `result` latches on completion |
 | Last pixels stay lit | Sent I²C during a bit-bang frame | Keep the bus quiet for the whole frame duration |
 | `version()` returns a clock number | The banner has no clock line | Return the whole 3-line banner (a version string on line 1); read the clock from `0x1B` |
-| Card not mounted | exFAT or unformatted card | Call `format()` once (no PC needed); check `CARD_INFO.mounted` |
+| Card not mounted | Unformatted or unsupported filesystem | Call `format(0)` once (mode 2 forces exFAT on a card of at least 512 MiB); check `CARD_INFO.mounted` |
 
 ## 8. Recommended setup
 

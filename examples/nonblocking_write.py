@@ -20,7 +20,7 @@ Nothing here sleeps. In a real program the empty ``pass`` bodies are where
 your other work goes — the point of the example is that no call blocks.
 
 What you need
-    * the module and a FAT16/FAT32 card,
+    * the module and a FAT16/FAT32/exFAT card,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 Expected output

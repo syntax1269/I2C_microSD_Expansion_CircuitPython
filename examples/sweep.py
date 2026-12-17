@@ -15,7 +15,7 @@ How to read the result
     ground, or pull-ups that are too weak for 1 MHz.
 
 What you need
-    * the module and a FAT16/FAT32 card with a few free MB,
+    * the module and a FAT16/FAT32/exFAT card with a few free MB,
     * SDA, SCL, GND, 3.3 V (or 5 V).
 
 The example also exercises mkdir / list / remove before the timing runs, so

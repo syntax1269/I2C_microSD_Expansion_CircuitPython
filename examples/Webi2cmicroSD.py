@@ -15,7 +15,7 @@ WHAT YOU WILL LEARN
 
 WHAT YOU NEED
     * a Wi-Fi CircuitPython board (ESP32, Pico W, ...),
-    * the module with a FAT card: SDA, SCL, GND, 3.3 V,
+    * the module with a FAT16/FAT32/exFAT card: SDA, SCL, GND, 3.3 V,
     * ``WEB_SD_SSID`` / ``WEB_SD_PASSWORD`` in settings.toml, or the two
       placeholders below filled in on your own copy.
 

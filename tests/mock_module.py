@@ -10,7 +10,8 @@ Implements the subset of ``I2CDevice`` the library uses:
   CLOCK 0x0E/legacy),
 * ``write_then_readinto(out, inn)`` — repeated-START reads (STATUS 0x20,
   VERSION 0x0F, CLOCK 0x0E, MODULE_CLOCK 0x1B, PIN_MODE_READ 0x1E,
-  VOLUME_NAME 0x1F, READ 0x23, CARD_INFO 0x29, TEMP 0x17, ADC 0x18),
+  VOLUME_NAME 0x1F, READ 0x23, CARD_INFO 0x29, CAPABILITIES 0x45,
+  TEMP 0x17, ADC 0x18),
 * ``__enter__/__exit__`` (lock no-op).
 
 State machine mirrors the real module closely enough for the suite:
@@ -26,6 +27,40 @@ State machine mirrors the real module closely enough for the suite:
 """
 
 from i2c_microsd_module import protocol
+
+
+_PIN_SLOTS = {
+    protocol.MICROSDEXP_PIN_PA5: 0,
+    protocol.MICROSDEXP_PIN_PB2: 1,
+    protocol.MICROSDEXP_PIN_PB3: 2,
+    protocol.MICROSDEXP_PIN_PA0: 3,
+    protocol.MICROSDEXP_PIN_PA1: 4,
+    protocol.MICROSDEXP_PIN_PA4: 5,
+}
+_DEFAULT_PIN_MASKS = {
+    protocol.MICROSDEXP_PIN_PA5: 0x1F,
+    protocol.MICROSDEXP_PIN_PB2: 0x0F,
+    protocol.MICROSDEXP_PIN_PB3: 0x0F,
+    protocol.MICROSDEXP_PIN_PA0: 0x0D,
+    protocol.MICROSDEXP_PIN_PA1: 0x0F,
+    protocol.MICROSDEXP_PIN_PA4: 0x1F,
+}
+_MODE_CMD_PIN = {
+    protocol.MICROSDEXP_CMD_PA5_SET_MODE: protocol.MICROSDEXP_PIN_PA5,
+    protocol.MICROSDEXP_CMD_PB2_SET_MODE: protocol.MICROSDEXP_PIN_PB2,
+    protocol.MICROSDEXP_CMD_PB3_SET_MODE: protocol.MICROSDEXP_PIN_PB3,
+    protocol.MICROSDEXP_CMD_PA0_SET_MODE: protocol.MICROSDEXP_PIN_PA0,
+    protocol.MICROSDEXP_CMD_PA1_SET_MODE: protocol.MICROSDEXP_PIN_PA1,
+    protocol.MICROSDEXP_CMD_PA4_SET_MODE: protocol.MICROSDEXP_PIN_PA4,
+}
+_PIN_MODE_ATTR = {
+    protocol.MICROSDEXP_PIN_PA5: "_pa5_mode",
+    protocol.MICROSDEXP_PIN_PB2: "_pb2_mode",
+    protocol.MICROSDEXP_PIN_PB3: "_pb3_mode",
+    protocol.MICROSDEXP_PIN_PA0: "_pa0_mode",
+    protocol.MICROSDEXP_PIN_PA1: "_pa1_mode",
+    protocol.MICROSDEXP_PIN_PA4: "_pa4_mode",
+}
 
 
 class MockI2CDevice:
@@ -55,6 +90,8 @@ class MockI2CDevice:
         # Boots with 2026-11-01 00:00:00; keeps advancing once set.
         self._clock = bytes([26, 11, 1, 0, 0, 0])
         self._short_read = 0  # bytes to truncate the next read by (0=off)
+        self._caps_frame = None  # optional 32-byte CAPABILITIES reply
+        self._format_modes = []  # FORMAT mode bytes accepted
         # Test hooks: NACK one command byte on the write path, or one
         # repeated-START read, so a bus error can be injected at a chosen point.
         self.nack_cmds = []
@@ -126,6 +163,14 @@ class MockI2CDevice:
         out[11] = (r >> 24) & 0xFF
         return bytes(out)
 
+    def _pin_mask(self, pin):
+        """Advertised modes for one pin; old mock defaults when no frame."""
+        if self._caps_frame is not None and len(self._caps_frame) >= 30:
+            raw = tuple(self._caps_frame[24 + i] & 0x1F for i in range(6))
+            if any(raw):
+                return raw[_PIN_SLOTS[pin]]
+        return _DEFAULT_PIN_MASKS[pin]
+
     def _seed_file(self, path, data):
         self._files[self._norm(path)] = bytearray(data)
 
@@ -146,36 +191,13 @@ class MockI2CDevice:
                 raise OSError(3, "NACK filename overflow")
             self._filename = data.split(b"\x00")[0].decode("utf-8", "replace")
             return
-        # Pin / extension mode commands (NACK on out-of-range mode).
-        if cmd == protocol.MICROSDEXP_CMD_PA5_SET_MODE:
-            if data and data[0] > 4:
+        # Pin / extension mode commands (NACK a mode the pin does not allow).
+        if cmd in _MODE_CMD_PIN:
+            pin = _MODE_CMD_PIN[cmd]
+            value = data[0] if data else 0
+            if value > 4 or not (self._pin_mask(pin) & (1 << value)):
                 raise OSError(3, "NACK mode")
-            self._pa5_mode = data[0] if data else 0
-            return
-        if cmd == protocol.MICROSDEXP_CMD_PB2_SET_MODE:
-            if data and data[0] > 3:
-                raise OSError(3, "NACK mode")
-            self._pb2_mode = data[0] if data else 0
-            return
-        if cmd == protocol.MICROSDEXP_CMD_PB3_SET_MODE:
-            if data and data[0] > 3:
-                raise OSError(3, "NACK mode")
-            self._pb3_mode = data[0] if data else 0
-            return
-        if cmd == protocol.MICROSDEXP_CMD_PA0_SET_MODE:
-            if data and (data[0] > 3 or data[0] == 1):
-                raise OSError(3, "NACK mode (PA0 digital only)")
-            self._pa0_mode = data[0] if data else 0
-            return
-        if cmd == protocol.MICROSDEXP_CMD_PA1_SET_MODE:
-            if data and data[0] > 3:
-                raise OSError(3, "NACK mode")
-            self._pa1_mode = data[0] if data else 0
-            return
-        if cmd == protocol.MICROSDEXP_CMD_PA4_SET_MODE:
-            if data and data[0] > 4:
-                raise OSError(3, "NACK mode")
-            self._pa4_mode = data[0] if data else 0
+            setattr(self, _PIN_MODE_ATTR[pin], value)
             return
         if cmd in (protocol.MICROSDEXP_CMD_PA5_CONTROL, protocol.MICROSDEXP_CMD_PB2_CONTROL,
                    protocol.MICROSDEXP_CMD_PB3_CONTROL, protocol.MICROSDEXP_CMD_PA0_CONTROL,
@@ -317,8 +339,9 @@ class MockI2CDevice:
             self._bump(0)
             return
         if cmd == protocol.MICROSDEXP_CMD_FORMAT:
-            if data and data[0] > 1:
+            if data and data[0] > 2:
                 raise OSError(3, "NACK format mode")
+            self._format_modes.append(data[0] if data else 0)
             self._files = {}
             self._bump(0)
             return
@@ -419,6 +442,10 @@ class MockI2CDevice:
             data = b"\x00" if not getattr(self, "_card_present", True) else b"\x01"
         elif cmd == protocol.MICROSDEXP_CMD_PIN_STATE_READ:
             data = b"\x00"
+        elif cmd == protocol.MICROSDEXP_CMD_CAPABILITIES:
+            if self._caps_frame is None:
+                raise OSError(3, "NACK (no capability frame)")
+            data = bytes(self._caps_frame)
         elif cmd == protocol.MICROSDEXP_CMD_CARD_INFO:
             data = bytes(
                 [

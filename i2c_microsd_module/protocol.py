@@ -38,7 +38,7 @@ MICROSDEXP_CMD_ADC_READ_PB3 = 0x19
 MICROSDEXP_CMD_SAVEEEPROM = 0x1A  # STOP -> persist pin modes + I2C addr to EEPROM (explicit only)
 MICROSDEXP_CMD_MODULE_CLOCK = 0x1B  # read: 4 B LE measured CPU clock (Hz)
 MICROSDEXP_CMD_PIN_STATE_READ = 0x1C
-MICROSDEXP_CMD_PIN_MODE_READ = 0x1E  # read: 6 B mode per pin, 0xFF = pin absent
+MICROSDEXP_CMD_PIN_MODE_READ = 0x1E  # read: 6 B mode per pin in wire order (PA5, ID2, ID3, PA0, PA1, PA4); 0xFF = pin absent
 MICROSDEXP_CMD_VOLUME_NAME = 0x1F  # read: 16 B NUL-terminated volume label
 # Extra user pins
 MICROSDEXP_CMD_PA0_SET_MODE = 0x32
@@ -52,6 +52,9 @@ MICROSDEXP_CMD_PA4_CONTROL = 0x38
 # Pin modes accepted by SET_MODE / reported by PIN_MODE_READ (0x1E).
 MICROSDEXP_PIN_MODE_DIGITAL_OUTPUT = 0
 MICROSDEXP_PIN_MODE_PWM_OUTPUT = 1
+MICROSDEXP_PIN_MODE_DIGITAL_INPUT = 2
+MICROSDEXP_PIN_MODE_INPUT_PULLUP = 3
+MICROSDEXP_PIN_MODE_ANALOG_INPUT = 4
 
 # ---- Async protocol (rev 2) ----
 MICROSDEXP_CMD_STATUS = 0x20  # read: 12-byte status frame
@@ -60,7 +63,7 @@ MICROSDEXP_CMD_WRITE = 0x22  # write: payload block -> RX buffers
 MICROSDEXP_CMD_READ = 0x23  # write: request block; read: drain TX buffer
 MICROSDEXP_CMD_CLOSE_FLUSH = 0x24  # write: STOP enqueues CLOSE (flush + close)
 MICROSDEXP_CMD_OPEN_READ = 0x25  # write: filename bytes; STOP enqueues OPEN (read-only)
-MICROSDEXP_CMD_FORMAT = 0x28  # write: 1 B mode (0=auto, 1=force FAT); STOP enqueues format
+MICROSDEXP_CMD_FORMAT = 0x28  # write: 1 B mode (0=auto, 1=force FAT, 2=force exFAT); STOP enqueues format
 MICROSDEXP_CMD_CARD_INFO = 0x29  # read: 24-byte card/volume snapshot (LE always)
 MICROSDEXP_CMD_BITBANG_SET_MODE = 0x2B
 MICROSDEXP_CMD_BITBANG_BUFFER = 0x2C
@@ -69,6 +72,18 @@ MICROSDEXP_CMD_BITBANG_CLEAR = 0x2E
 MICROSDEXP_CMD_REBOOT = 0x2F  # write: reboot module
 MICROSDEXP_CMD_CARD_PRESENT = 0x39  # read: 1 byte, 1 = card inserted
 MICROSDEXP_CMD_CAPABILITIES = 0x45  # read: 32-byte capability frame
+
+# ---- Raw block mode (firmware v19.11+) ----
+MICROSDEXP_CMD_RAW_READ_SECTOR = 0x50  # raw mode: 4 B LE LBA -> 512 B TX drain
+MICROSDEXP_CMD_RAW_WRITE_SECTOR = 0x51  # raw mode: 516 B [4 B LE LBA + 512 B]
+MICROSDEXP_CMD_BLOCK_MODE = 0x53  # 1 B target (0=file, 1=raw); persists + reboot
+MICROSDEXP_RAW_SECTOR_SIZE = 512
+# Capability bits: bitmap A bits 20/21/23 and bitmap B bit 4. Use
+# supports_a()/supports_b() for these bits (supports() maps >= 1<<16 to B).
+MICROSDEXP_CAP_RAW_READ = 1 << 20
+MICROSDEXP_CAP_RAW_WRITE = 1 << 21
+MICROSDEXP_CAP_BLOCK_MODE = 1 << 23
+MICROSDEXP_CAPB_BLOCK_MODE_PERSIST = 1 << 4
 
 # ---- Module expansion pin IDs (bit-bang and pin control) ----
 MICROSDEXP_PIN_PA0 = 0

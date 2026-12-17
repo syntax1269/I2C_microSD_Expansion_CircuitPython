@@ -2,6 +2,75 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.23] - 2026-12-16
+
+### Added
+
+- **Filesystem-style facade (`I2CmicroSDVfs`).** Exported from
+  `i2c_microsd_module`, it provides `mount()`, `umount()`, `open()`,
+  `ilistdir()`, `listdir()`, `stat()`, `statvfs()`, `mkdir()`, `remove()`,
+  `rmdir()`, `ioctl()` and context-manager file handles. It keeps the
+  single-open-file rule, maps driver failures to `OSError`, and rejects calls
+  while the module reports raw storage mode.
+- **Raw block mode and block device.** `set_block_mode(mode)` switches between
+  file mode `0` and raw block mode `1` through `BLOCK_MODE (0x53)`, waits for
+  the module reboot and refreshes the capability frame. `raw_read_sector(lba)`
+  and `raw_write_sector(lba, data)` access 512-byte sectors. `I2CSDBlockDev`
+  exposes `readblocks()`, `writeblocks()`, `ioctl()` and `sync()` for a
+  filesystem layer or direct sector I/O, with optional `start_block` and
+  `block_count` windows. Feature bits A20/A21/A23 and B4 gate the calls. While
+  raw mode is active the module file API is disabled (`WRONG_MODE`) and the
+  host owns the card; only one side owns the filesystem at a time. Raw mode
+  persists in EEPROM; switch back to file mode only after unmounting and
+  syncing any host filesystem, or when none was mounted.
+- **Storage mode reporting.** `Capabilities.current_storage_mode` (byte 21)
+  reports `0` for file mode and `1` for raw block mode. File-tier calls are
+  refused with `WRONG_MODE` (11) while the cached mode is raw; raw calls are
+  refused while it is file mode.
+- **Raw protocol constants** in `protocol`: `MICROSDEXP_CMD_RAW_READ_SECTOR`
+  (`0x50`), `MICROSDEXP_CMD_RAW_WRITE_SECTOR` (`0x51`),
+  `MICROSDEXP_CMD_BLOCK_MODE` (`0x53`), `MICROSDEXP_RAW_SECTOR_SIZE` and the
+  raw capability bits.
+
+### Changed
+
+- **Tuned transfer path.** Write chunks auto-size from the capability frame up
+  to `WRITE_CHUNK_MAX` (512 B), read chunks up to `READ_CHUNK_MAX` (1024 B),
+  and the flow/read poll defaults are 1 ms. Writes pace on the ACK and read
+  loops reuse the STATUS/READ buffers and command buffers.
+- **Pins and configuration validation** now go through the shared
+  capability helpers; setters remember whether a chunk size was set by the
+  user so capability discovery does not override it.
+
+## [1.0.22] - 2026-12-15
+
+### Added
+
+- **FORMAT mode 2 (force exFAT).** `format()` and `begin_format()` accept
+  modes `0` (auto), `1` (force FAT) and `2` (force exFAT), and send the mode
+  byte unchanged. Other values are refused with `INVALID` before any bus
+  traffic. Mode `0` selects FAT16/FAT32 on cards up to 32 GiB and exFAT above
+  32 GiB; mode `2` forces exFAT on a card of at least 512 MiB.
+- **Per-pin capability data.** `Capabilities` now parses byte 23
+  (`pin_name_scheme`) and bytes 24..29 (`pin_valid_modes[]`) from the
+  capability frame. `pin_names()`, `pin_name()`, `pin_mode_mask()` and
+  `pin_supports_mode()` resolve the board's pin labels and valid modes. A
+  six-pin board reports the labels PA5, PA6, PA7, PA0, PA1, PA4; a three-pin
+  board reports PA5, PB2, PB3, PA0, PA1, PA4. Pre-extension frames that leave
+  bytes 23..29 zero use the documented fallback by pin count.
+
+### Changed
+
+- **Pin modes are validated against the capability frame.** `set_pin_mode()`,
+  `pwm_write()` and `adc_pin()` refuse an absent pin or a mode the pin does not
+  advertise with `INVALID` and no bus traffic. On the six-pin layout PA6 and
+  PA7 accept analog input but reject PWM; PA0 is digital only; PA1 rejects
+  analog input. `pin_modes()` keys and the pin rows of `diagnostics()` use the
+  board's reported pin names.
+- `protocol` now defines all five pin-mode constants, including
+  `MICROSDEXP_PIN_MODE_DIGITAL_INPUT`, `MICROSDEXP_PIN_MODE_INPUT_PULLUP` and
+  `MICROSDEXP_PIN_MODE_ANALOG_INPUT`.
+
 ## [1.0.21] - 2026-12-13
 
 ### Fixed
