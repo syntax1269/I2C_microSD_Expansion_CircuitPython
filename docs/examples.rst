@@ -34,6 +34,19 @@ a host filesystem on ``I2CSDBlockDev``, unmount and sync it before calling
     :caption: examples/three_ways.py
     :linenos:
 
+Seek, tell, resume-open and 64-bit size
+----------------------------------------
+
+``open_read_write()`` reopens a file without truncating it, ``seek()`` moves
+the cursor, ``tell()`` asks the module for the real position and
+``file_size64_checked()`` returns the 64-bit size. The example checks
+capability byte 21 first: in raw mode the file API refuses with
+``WRONG_MODE`` (11) before any bus traffic.
+
+.. literalinclude:: ../examples/seek_and_tell.py
+    :caption: examples/seek_and_tell.py
+    :linenos:
+
 Is the module healthy?
 ----------------------
 

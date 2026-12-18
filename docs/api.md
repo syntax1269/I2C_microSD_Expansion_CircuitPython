@@ -27,7 +27,7 @@ only to override hosts whose bus cannot report its frequency.
 | `pin_names()` / `pin_name(pin_id)` | Board labels in wire order / one pin label, from the capability frame |
 | `pin_mode_mask(pin_id)` / `pin_supports_mode(pin_id, mode)` | Valid-mode mask / validation from the capability frame |
 | `capabilities()` | Cached `Capabilities` frame, or `None` when unavailable |
-| `supports(bit)` / `supports_a(bit)` / `supports_b(bit)` | Capability bitmap helpers |
+| `supports(bit)` / `supports_a(bit)` / `supports_b(bit)` | Capability bitmap helpers: `supports()` maps masks at or above `1 << 16` to bitmap B; `supports_a()`/`supports_b()` take wire bit numbers (`supports_b(1 << 8)` is exFAT, and masks at or above `1 << 16` return `False`) |
 | `volume_name()` | NUL-terminated volume label (CMD 0x1F); `""` when unset |
 | `temperature_k()` | Die temperature in whole kelvin (2-byte LE); `0xFFFF` on error |
 | `adc_pa5()` | Raw 12-bit ADC word, `0xFFFF` if unavailable |
@@ -36,7 +36,7 @@ only to override hosts whose bus cannot report its frequency.
 | `read_status()` | Raw 12-byte `StatusFrame` |
 | `last_error` / `sticky_error` / `clear_error()` | Last result / first failure since clear / reset both |
 | `file_open` | Whether a file is open |
-| `set_block_mode(mode)` | Switch storage mode: `0` = file, `1` = raw block; persists in EEPROM, reboots, refreshes capabilities; `True` when capability byte 21 matches |
+| `set_block_mode(mode)` | Switch storage mode: `0` = file, `1` = raw block; persists in EEPROM, reboots, refreshes capabilities; `True` when capability byte 21 matches; when already in that mode, the call is a no-op and leaves an open file open |
 | `raw_read_sector(lba)` / `raw_write_sector(lba, data)` | Read (returns 512-byte `bytes` or `None`) or write (`True`/`False`) one raw sector; raw mode only |
 | `valid_path(path)` | Length-gate a path without bus traffic |
 
@@ -45,8 +45,11 @@ only to override hosts whose bus cannot report its frequency.
 | Member | Description |
 |---|---|
 | `open(path, mode)` | `"r"` / `"w"` / `"a"` → `MicroSDExpFile` or `None`; context manager |
-| `open_read` / `open_write` / `open_append(path)` | Explicit openers |
+| `open_read` / `open_write` / `open_append(path)` | Explicit openers; `open_read` primes the stream on the first `read()` |
+| `open_read_write(path)` | Open read/write without truncating (resume); same path restores the cursor clamped to the file size |
 | `write(data)` / `read(n)` | Stream bytes (also on the module for compatibility) |
+| `seek(offset, origin=0)` | Set the cursor (origin `0` = start only); read handles may seek past EOF |
+| `tell()` / `position()` | Query the module cursor / cached cursor (refreshed after 5 s idle) |
 | `sync()` | Wait until written bytes are committed |
 | `close()` | Flush + close + wait for commit |
 
@@ -54,6 +57,9 @@ only to override hosts whose bus cannot report its frequency.
 
 `list_dir(path, max_entries=64)` → list of `DirEntry(is_dir, name, size)`;
 `mkdir`, `rmdir`, `remove`, `exists`, `file_size`, `is_directory`.
+`file_size64_checked(path)` → `(ok, size)` and `file_size64(path)` → size use
+`FILE_SIZE64` (`0x3F`) for 64-bit sizes; `file_size()` (`0x05`) is the
+deprecated 32-bit query.
 
 ### One-shot file helpers
 

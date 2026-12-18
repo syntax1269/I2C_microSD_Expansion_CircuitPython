@@ -2,6 +2,56 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.26] - 2026-12-18
+
+### Fixed
+
+- **`set_block_mode()` keeps an open file on a no-op.** When the module
+  already reports the requested storage mode, the call returns `True` without
+  closing the open file or sending `BLOCK_MODE`. A real switch still closes
+  the file first. `tests/test_local.py` covers the no-op case.
+
+## [1.0.25] - 2026-12-17
+
+### Fixed
+
+- **`supports_b()` rejects shifted masks.** Bitmap-B wire masks at or above
+  `1 << 16` now return `False`, so a shifted `supports()` mask cannot silently
+  test a reserved bitmap-B bit. The docstrings and API table state bitmap B
+  wire numbering (`supports_b(1 << 8)` is exFAT).
+
+## [1.0.24] - 2026-12-17
+
+### Added
+
+- **Seek, tell, resume-open and 64-bit file size.** `seek(offset, origin=0)`
+  (`SEEK`, `0x3C`) sets the cursor to an absolute offset; only origin `0`
+  (start) is defined. `tell()` (`TELL`, `0x3D`) queries the module cursor and
+  `position()` returns the cached cursor, refreshing it with `TELL` when the
+  cache is invalid or after a 5 s idle gap. `open_read_write(path)`
+  (`OPEN_RDWR`, `0x3E`) opens read/write without truncating, restores the
+  preserved cursor for the same path (clamped to the file size) and starts a
+  different path at 0. `file_size64_checked(path)` and `file_size64(path)`
+  (`FILE_SIZE64`, `0x3F`) return the 64-bit size; `file_size()` (`0x05`) stays
+  as the deprecated 32-bit query. New protocol constants:
+  `MICROSDEXP_CMD_SEEK`, `MICROSDEXP_CMD_TELL`, `MICROSDEXP_CMD_OPEN_RDWR`,
+  `MICROSDEXP_CMD_FILE_SIZE64`, `MICROSDEXP_SEEK_ORIGIN_START`,
+  `MICROSDEXP_CAP_SEEK` and `MICROSDEXP_CAP_TELL`.
+- **Cursor cache and capability gating.** The cursor is cached after opens,
+  seeks, writes and `tell()`, invalidated after reads (prefetch advances the
+  module cursor) and preserved across `close()`. A cached capability frame
+  without bitmap A bits 2/3 refuses the new calls locally with `UNSUPPORTED`;
+  raw storage mode refuses them with `WRONG_MODE`.
+
+### Changed
+
+- **Lazy read priming.** `open_read()` no longer sends `READ` (`0x23`) at open;
+  the first `read()` primes the stream. This lets `open_read()` be followed by
+  `seek()` and then `read()`. `open_read_write()` behaves the same way and
+  allows reads and writes on one handle. A NACKed prime still releases the
+  module file and reports `NO_FILE`. `write()` and `write_now()` on a read
+  handle remain refused with `INVALID`.
+
 ## [1.0.23] - 2026-12-16
 
 ### Added

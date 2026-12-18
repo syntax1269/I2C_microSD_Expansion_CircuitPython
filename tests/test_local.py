@@ -54,10 +54,12 @@ def caps_crc16(data):
 
 def build_caps_frame(pin_count=3, scheme=0,
                      masks=(0x1F, 0x0F, 0x0F, 0x00, 0x00, 0x00),
-                     storage_mode=0):
+                     storage_mode=0, features_a=0, features_b=0):
     frame = bytearray(32)
     frame[0] = 2
     frame[1] = 1
+    frame[4:8] = features_a.to_bytes(4, "little")
+    frame[8:12] = features_b.to_bytes(4, "little")
     frame[12] = 259 & 0xFF
     frame[13] = 259 >> 8
     frame[14] = 128
@@ -217,16 +219,21 @@ def test_read_now_keeps_card_error():
 
 
 def test_open_read_prime_nack_is_not_success():
-    """A NACKed prime is not a primed stream and not OK."""
+    """open_read is lazy; a NACKed prime on the first read() is not success."""
     b = make_microSDexp()
     assert b.begin()
     assert b.open_write("PRIME.TXT")
     assert b.write(b"hello") == 5
     assert b.close()
-    # The write command is the STOP prime; NACK it once.
+    # open_read does not send READ or prime the stream.
+    assert b.open_read("PRIME.TXT") is True
+    assert b.last_error == MicroSDExpError.OK
+    assert not b._read_started
+    # The first read sends the STOP prime; NACK it once.
     b._device.nack_cmds = [protocol.MICROSDEXP_CMD_READ]
-    assert b.open_read("PRIME.TXT") is False
+    assert b.read(4) == b""
     assert b.last_error == MicroSDExpError.NO_FILE
+    assert not b.file_open and not b._read_started
     print("test_open_read_prime_nack_is_not_success PASS")
 
 
@@ -1063,7 +1070,7 @@ def test_poll_op_across_op_done_wraparound():
 
 
 def test_async_open_read_prime_nack_is_not_success():
-    """A NACKed prime in poll_op leaves no stream and reports a failure."""
+    """poll_op opens lazily; a NACKed prime on the first read_now fails."""
     b = I2CmicroSD(MockI2CDevice(), scl_hz=400000)
     assert b.begin()
     assert b.open_write("APRIME.TXT")
@@ -1072,11 +1079,13 @@ def test_async_open_read_prime_nack_is_not_success():
 
     op = AsyncOp()
     assert b.begin_open_read("APRIME.TXT", op)
+    assert b.poll_op(op) == 0
+    assert op.complete and op.result == 0
+    assert b.file_open and not b._read_started
     b._device.nack_cmds = [protocol.MICROSDEXP_CMD_READ]
-    assert b.poll_op(op) == ASYNC_IOERR
-    assert op.complete and op.result == ASYNC_IOERR
-    assert not b.file_open and not b._read_started
+    assert b.read_now(4) == b""
     assert b.last_error == MicroSDExpError.NO_FILE
+    assert not b.file_open and not b._read_started
     print("test_async_open_read_prime_nack_is_not_success PASS")
 
 
@@ -1212,7 +1221,10 @@ def test_state_cleanup_is_centralized():
         assert not b._file_open, label
         assert not b._append_mode, label
         assert not b._read_started, label
+        assert not b._read_only, label
+        assert not b._can_read, label
         assert not b._async_pending, label
+        assert not b._cursor_valid, label
         assert b._written == 0 and b._base_written == 0, label
 
     # A failed synchronous open.
@@ -1230,6 +1242,7 @@ def test_state_cleanup_is_centralized():
     assert b.write(b"DATA") == 4
     assert b.close()
     assert b.open_read("CE.TXT")
+    assert b.read(1) == b"D"  # first read primes the stream
     b._device._state = protocol.MICROSDEXP_ST_ERROR
     assert b.read(4) == b""
     assert b.last_error == MicroSDExpError.CARD_ERR
@@ -1479,7 +1492,38 @@ def test_raw_mode_guard():
     assert b.last_error == MicroSDExpError.WRONG_MODE
     assert not b.begin_query(protocol.MICROSDEXP_CMD_FILE_EXISTS, "/X.BIN", op)
     assert b.last_error == MicroSDExpError.WRONG_MODE
+    assert not b.open_read_write("/X.BIN")
+    assert b.last_error == MicroSDExpError.WRONG_MODE
+    assert not b.seek(0)
+    assert b.last_error == MicroSDExpError.WRONG_MODE
+    assert b.tell() is None
+    assert b.last_error == MicroSDExpError.WRONG_MODE
+    assert b.file_size64_checked("/X.BIN") == (False, 0)
+    assert b.last_error == MicroSDExpError.WRONG_MODE
     print("test_raw_mode_guard PASS")
+
+
+def test_set_block_mode_noop_keeps_open_file():
+    """set_block_mode(0) in file mode is a no-op and keeps the open file."""
+    dev = MockI2CDevice()
+    dev._caps_frame = build_caps_frame(
+        features_a=protocol.MICROSDEXP_CAP_BLOCK_MODE,
+        features_b=protocol.MICROSDEXP_CAPB_BLOCK_MODE_PERSIST,
+        storage_mode=0)
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_write("KEEP.TXT")
+    assert b.file_open
+    before = dev._op_done
+    assert b.set_block_mode(0) is True
+    assert b.last_error == MicroSDExpError.OK
+    assert b.file_open
+    assert dev._open_mode == "w"
+    assert dev._open_path == "KEEP.TXT"
+    assert dev._op_done == before
+    assert b.write(b"x") == 1
+    assert b.close()
+    print("test_set_block_mode_noop_keeps_open_file PASS")
 
 
 def test_blockdev():
@@ -1531,6 +1575,266 @@ def test_blockdev():
     assert bd.ioctl(3) == 0
     print("test_blockdev PASS")
 
+
+
+def test_seek_tell_open_read_write():
+    """SEEK/TELL/OPEN_RDWR: offset I/O, resume, clamp and refusals."""
+    assert protocol.MICROSDEXP_CMD_SEEK == 0x3C
+    assert protocol.MICROSDEXP_CMD_TELL == 0x3D
+    assert protocol.MICROSDEXP_CMD_OPEN_RDWR == 0x3E
+    assert protocol.MICROSDEXP_CMD_FILE_SIZE64 == 0x3F
+    assert protocol.MICROSDEXP_SEEK_ORIGIN_START == 0
+    assert protocol.MICROSDEXP_CAP_SEEK == (1 << 2)
+    assert protocol.MICROSDEXP_CAP_TELL == (1 << 3)
+
+    b = make_microSDexp()
+    assert b.begin()
+    assert b.open_write("POS.BIN")
+    assert b.write(b"0123456789") == 10
+    assert b.close()
+
+    # open_read does not prime: seek then read works.
+    assert b.open_read("POS.BIN")
+    assert not b._read_started
+    assert b.seek(4)
+    assert b.tell() == 4
+    assert b.read(3) == b"456"
+    assert b.tell() == 7
+    # read() invalidated the cache; position() refreshes via TELL.
+    assert b.position() == 7
+    assert b.read(100) == b"789"
+    assert b.last_error == MicroSDExpError.OK
+    assert b.read(10) == b""
+    # The stream reached EOF, so seek is accepted again.
+    assert b.seek(8)
+    assert b.read(100) == b"89"
+    # Seek past EOF on a read handle is allowed; the next read is empty.
+    assert b.seek(500)
+    assert b.tell() == 500
+    assert b.read(4) == b""
+    assert b.last_error == MicroSDExpError.OK
+    assert b.close()
+
+    # Closed handle and invalid arguments are refused locally (no bus op).
+    assert not b.seek(0)
+    assert b.last_error == MicroSDExpError.NO_FILE
+    assert b.open_read("POS.BIN")
+    ops_before = b._device._op_done
+    assert not b.seek(0, 1)
+    assert b.last_error == MicroSDExpError.INVALID
+    assert not b.seek(0, 2)
+    assert not b.seek(-1)
+    assert not b.seek(1 << 64)
+    assert not b.seek(True)
+    assert b._device._op_done == ops_before
+    # An active read stream refuses seek (module ERR_INVALID).
+    assert b.read(2) == b"01"
+    assert not b.seek(5)
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.tell() == 2
+    # Close preserves the cursor; TELL works with no file open.
+    assert b.close()
+    assert b.tell() == 2
+
+    # Append handle refuses seek.
+    assert b.open_append("POS.BIN")
+    assert not b.seek(0)
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.close()
+
+    # Write handle: seek up to EOF, refuse past EOF.
+    assert b.open_write("W.BIN")
+    assert b.write(b"abc") == 3
+    assert not b.seek(4)
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.seek(3)
+    assert b.tell() == 3
+    assert b.seek(1)
+    assert b.write(b"Z") == 1
+    assert b.close()
+    assert b.open_read("W.BIN")
+    assert b.read(10) == b"aZc"
+    assert b.close()
+
+    # OPEN_RDWR resumes a same-path cursor, clamps to size and never truncates.
+    assert b.open_read("POS.BIN")
+    assert b.seek(3)
+    assert b.close()
+    assert b.open_read_write("POS.BIN")
+    assert b.file_size64("POS.BIN") == 10
+    assert b.position() == 3
+    assert b.seek(6)
+    assert b.write(b"ABC") == 3
+    assert b.tell() == 9
+    assert b.write(b"XYZ") == 3  # extends past the old EOF
+    assert b.tell() == 12
+    assert b.close()
+    assert b.open_read("POS.BIN")
+    assert b.read(100) == b"012345ABCXYZ"
+    assert b.close()
+
+    # A different path starts at 0; a missing file is created.
+    assert b.open_read("W.BIN")
+    assert b.seek(2)
+    assert b.close()
+    assert b.open_read_write("NEW.BIN")
+    assert b.tell() == 0
+    assert b.write(b"new") == 3
+    assert b.close()
+    assert b.open_read("NEW.BIN")
+    assert b.read(10) == b"new"
+    assert b.close()
+
+    # Same-path resume clamps a saved cursor past EOF to the file size.
+    assert b.open_read("W.BIN")
+    assert b.seek(500)
+    assert b.close()
+    assert b.open_read_write("W.BIN")
+    assert b.position() == 3
+    assert b.tell() == 3
+    assert b.close()
+
+    # position(): a fresh cache answers without TELL; a 5 s gap refreshes.
+    assert b.open_read_write("POS.BIN")
+    assert b.seek(2)
+    assert b.position() == 2
+    b._device._cursor = 9
+    assert b.position() == 2
+    b._cursor_at -= 6.0
+    assert b.position() == 9
+    assert b.close()
+    print("test_seek_tell_open_read_write PASS")
+
+
+def test_file_size64_and_capability_gate():
+    """FILE_SIZE64 present/missing/short, 0x05 kept, capability gating."""
+    b = make_microSDexp()
+    assert b.begin()
+    assert b.open_write("SZ.BIN")
+    assert b.write(b"12345") == 5
+    assert b.close()
+    assert b.file_size64_checked("SZ.BIN") == (True, 5)
+    assert b.last_error == MicroSDExpError.OK
+    assert b.file_size64("SZ.BIN") == 5
+    assert b.file_size64_checked("MISSING.BIN") == (True, 0)
+    assert b.last_error == MicroSDExpError.OK
+    assert b.file_size("SZ.BIN") == 5  # deprecated 0x05 still works
+    assert b.file_size64_checked("BAD\x00NAME") == (False, 0)
+    assert b.last_error == MicroSDExpError.INVALID
+
+    # A short 8-byte answer is invalid, not a size.
+    real = b._write_then_read
+
+    def short(payload, n, out):
+        if bytes(payload[:1]) == bytes([protocol.MICROSDEXP_CMD_FILE_SIZE64]):
+            out[0:3] = b"\x01\x02\x03"
+            return 3
+        return real(payload, n, out)
+
+    b._write_then_read = short
+    assert b.file_size64_checked("SZ.BIN") == (False, 0)
+    assert b.last_error == MicroSDExpError.INVALID
+    b._write_then_read = real
+
+    # Cached capability frame without bits 2/3 refuses locally, no bus op.
+    dev = MockI2CDevice()
+    dev._caps_frame = build_caps_frame(features_a=0)
+    c = I2CmicroSD(dev, scl_hz=400000)
+    assert c.begin()
+    assert not c.supports_a(protocol.MICROSDEXP_CAP_SEEK)
+    assert c.file_size64_checked("SZ.BIN") == (False, 0)
+    assert c.last_error == MicroSDExpError.UNSUPPORTED
+    assert c.open_read_write("X.BIN") is False
+    assert c.last_error == MicroSDExpError.UNSUPPORTED
+    assert c.tell() is None
+    assert c.last_error == MicroSDExpError.UNSUPPORTED
+    op_count = dev._op_done
+    assert c.seek(0) is False
+    assert c.last_error == MicroSDExpError.UNSUPPORTED
+    assert dev._op_done == op_count
+
+    # With the bits set, the same calls reach the module.
+    dev2 = MockI2CDevice()
+    dev2._caps_frame = build_caps_frame(
+        features_a=protocol.MICROSDEXP_CAP_SEEK | protocol.MICROSDEXP_CAP_TELL)
+    d = I2CmicroSD(dev2, scl_hz=400000)
+    assert d.begin()
+    assert d.open_read_write("NEW64.BIN")
+    assert d.tell() == 0
+    assert d.seek(0)
+    assert d.file_size64_checked("NEW64.BIN") == (True, 0)
+    assert d.close()
+    print("test_file_size64_and_capability_gate PASS")
+
+
+def test_supports_b_uses_wire_bits():
+    dev = MockI2CDevice()
+    c = I2CmicroSD(dev, scl_hz=400000)
+
+    class _Caps:
+        features_b = (1 << 8) | (1 << 24)
+
+    c._caps = _Caps()
+    c._caps_ok = True
+    assert c.supports_b(1 << 8)
+    assert not c.supports_b(1 << 24)
+
+
+def test_lazy_read_open():
+    """open_read is lazy: READ is sent by the first read(), not the open."""
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_write("LAZY.TXT")
+    assert b.write(b"abcdef") == 6
+    assert b.close()
+
+    log = []
+    real_write = dev.write
+    real_read = dev.write_then_readinto
+
+    def rec_write(payload, *args, **kwargs):
+        log.append(("w", bytes(payload)[:1]))
+        return real_write(payload, *args, **kwargs)
+
+    def rec_read(out_buffer, in_buffer, *args, **kwargs):
+        log.append(("r", bytes(out_buffer)[:1]))
+        return real_read(out_buffer, in_buffer, *args, **kwargs)
+
+    dev.write = rec_write
+    dev.write_then_readinto = rec_read
+
+    log.clear()
+    assert b.open_read("LAZY.TXT")
+    assert ("w", bytes([protocol.MICROSDEXP_CMD_READ])) not in log, log
+    assert not b._read_started
+    # write()/write_now() on a read handle are still refused.
+    assert b.write(b"X") == 0
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.write_now(b"X") == 0
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.sync() is True
+    assert dev._files["LAZY.TXT"] == bytearray(b"abcdef")
+    # The first read() primes the stream.
+    assert b.read(2) == b"ab"
+    assert ("w", bytes([protocol.MICROSDEXP_CMD_READ])) in log, log
+    assert b._read_started
+    assert b.close()
+
+    # Closing a lazy handle that was never read sends no READ.
+    assert b.open_read("LAZY.TXT")
+    log.clear()
+    assert b.close()
+    assert not any(v == bytes([protocol.MICROSDEXP_CMD_READ]) for _, v in log), log
+
+    # The VFS facade still reads through a lazy open.
+    vfs = I2CmicroSDVfs(b)
+    vfs.mount()
+    with vfs.open("/LAZY.TXT", "rb") as f:
+        assert f.read(3) == b"abc"
+        assert f.read() == b"def"
+    vfs.umount()
+    print("test_lazy_read_open PASS")
 
 
 if __name__ == "__main__":
@@ -1585,7 +1889,12 @@ if __name__ == "__main__":
     test_capability_zero_mask_fallback()
     test_legacy_op_result_failure_is_not_success()
     test_vfs_facade()
+    test_seek_tell_open_read_write()
+    test_file_size64_and_capability_gate()
+    test_supports_b_uses_wire_bits()
+    test_lazy_read_open()
     test_raw_mode_guard()
+    test_set_block_mode_noop_keeps_open_file()
     test_blockdev()
     print("ALL PASS")
 

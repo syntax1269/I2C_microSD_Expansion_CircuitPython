@@ -387,10 +387,17 @@ class I2CmicroSD:
         self._async_pending = False
         self._append_mode = False
         self._read_started = False
+        self._read_only = False
+        self._can_read = False
         self._base_written = 0
         self._written = 0
         self._last_active = 0.0
         self._append_path = ""
+        # Cursor cache (SEEK/TELL). The module is authoritative; the cache is
+        # advisory and refreshed with TELL when invalid or after a 5 s gap.
+        self._cursor = 0
+        self._cursor_valid = False
+        self._cursor_at = 0.0
         # Last mode applied per expansion pin (None = "none yet"), so a
         # redundant set_pin_mode(pin, same) is a library-side no-op: no bus
         # transaction, no module EEPROM write.
@@ -612,9 +619,12 @@ class I2CmicroSD:
         self._file_open = False
         self._append_mode = False
         self._read_started = False
+        self._read_only = False
+        self._can_read = False
         self._written = 0
         self._base_written = 0
         self._append_path = ""
+        self._cursor_valid = False
 
     def reset_async_state(self):
         """Clear an abandoned op plus the optimistic file state it set."""
@@ -720,12 +730,16 @@ class I2CmicroSD:
         return bool(self._caps.features_a & bit)
 
     def supports_b(self, bit):
-        """True if a bitmap-B bit is set, by its own bit number.
+        """True if a bitmap-B bit is set, by its own wire bit number.
 
         supports_b(1 << 8) is EXFAT and supports_b(1 << 10) is NEO_LOOP - no
         1<<16 offset, which is what supports() applies to reach bitmap B.
+        Masks at or above 1<<16 are rejected (False), so a shifted supports()
+        constant cannot silently test a reserved bitmap-B bit.
         """
         if not self._caps_ok and not self._query_capabilities():
+            return False
+        if bit >= 0x10000:
             return False
         return bool(self._caps.features_b & bit)
 
@@ -832,6 +846,18 @@ class I2CmicroSD:
             return False
         return True
 
+    def _require_capability(self, bit):
+        """Reject an optional command locally when the cached frame lacks it."""
+        if not self._caps_ok or self._caps is None:
+            return True  # no frame: let the module answer (NACK on old firmware)
+        features = getattr(self._caps, "features_a", None)
+        if features is None:
+            return True
+        if not (features & bit):
+            self._last_error = MicroSDExpError.UNSUPPORTED
+            return False
+        return True
+
     def _legacy_op(self, cmd, path, want_result=False):
         """doneBefore -> 0x01 -> cmd -> wait -> STATUS.result latch."""
         if not self._guard_file_mode():
@@ -907,8 +933,62 @@ class I2CmicroSD:
         return (err == 0, res if err == 0 else 0)
 
     def file_size(self, path):
-        """Size in bytes, 0 if not found or on error — check last_ok."""
+        """Size in bytes, 0 if not found or on error — check last_ok.
+
+        Deprecated 32-bit query (0x05); use :meth:`file_size64` for files at
+        or above 4 GiB.
+        """
         return self.file_size_checked(path)[1]
+
+    def file_size64_checked(self, path):
+        """Return (ok, size_bytes) from FILE_SIZE64 (0x3F), 64-bit.
+
+        A missing file returns (True, 0), the same convention as
+        :meth:`file_size_checked`. ``ok`` is False on bus, card, raw-mode,
+        capability or short-frame failure.
+        """
+        if not self._guard_file_mode():
+            return (False, 0)
+        if not self._require_capability(protocol.MICROSDEXP_CAP_SEEK):
+            return (False, 0)
+        if not self.valid_path(path):
+            return (False, 0)
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return (False, 0)
+        try:
+            raw = path.encode("utf-8") + b"\x00"
+        except (UnicodeEncodeError, AttributeError):
+            self._last_error = MicroSDExpError.INVALID
+            return (False, 0)
+        if len(raw) > config.PATH_MAX:
+            self._last_error = MicroSDExpError.INVALID
+            return (False, 0)
+        done_before = self._op_done_before()
+        if done_before is None:
+            return (False, 0)
+        if not self._write(bytes([protocol.MICROSDEXP_CMD_FILE_SIZE64]) + raw):
+            return (False, 0)
+        err = self.wait_for_op_complete(done_before)
+        if err < 0:
+            self._last_error = MicroSDExpError.TIMEOUT
+            return (False, 0)
+        if err != 0:
+            self._last_error = (MicroSDExpError.OPEN_FAIL
+                                if err == protocol.MICROSDEXP_ERR_OPEN
+                                else MicroSDExpError.CARD_ERR)
+            return (False, 0)
+        buf = bytearray(8)
+        if self._write_then_read(bytes([protocol.MICROSDEXP_CMD_FILE_SIZE64]),
+                                 8, buf) < 8:
+            self._last_error = MicroSDExpError.INVALID
+            return (False, 0)
+        self._last_error = MicroSDExpError.OK
+        return (True, int.from_bytes(buf, "little"))
+
+    def file_size64(self, path):
+        """64-bit size in bytes, 0 on error — check last_ok."""
+        return self.file_size64_checked(path)[1]
 
     def is_directory_checked(self, path):
         """Return (ok, is_directory). ``ok`` is False on error."""
@@ -1210,6 +1290,8 @@ class I2CmicroSD:
         self._async_pending = True
         self._append_mode = False
         self._read_started = False
+        self._read_only = kind == OP_OPEN_READ
+        self._can_read = kind == OP_OPEN_READ
         self._written = 0
         self._file_open = kind in (OP_OPEN_WRITE, OP_OPEN_READ)
         self._last_error = MicroSDExpError.OK
@@ -1317,17 +1399,21 @@ class I2CmicroSD:
             self._reset_file_state()
         elif op.kind == OP_OPEN_WRITE:
             self._base_written = st.result
+            self._read_only = False
+            self._can_read = False
+            self._cursor = 0
+            self._cursor_valid = True
+            self._cursor_at = time.monotonic()
         elif op.kind == OP_OPEN_READ:
+            # The stream is primed by the first read/read_now call, not here,
+            # so seek() can run between open and read.
             self._base_written = st.result
-            if not self._write(bytes([protocol.MICROSDEXP_CMD_READ])):
-                # A NACKed prime is not a primed stream. Release the module's
-                # one open file and report the failure -- never ASYNC_OK.
-                self._write(bytes([protocol.MICROSDEXP_CMD_CLOSE_FLUSH]))
-                self._reset_file_state()
-                self._last_error = MicroSDExpError.NO_FILE
-                op.result = ASYNC_IOERR
-                return ASYNC_IOERR
-            self._read_started = True
+            self._read_only = True
+            self._can_read = True
+            self._read_started = False
+            self._cursor = 0
+            self._cursor_valid = True
+            self._cursor_at = time.monotonic()
         elif op.kind == OP_CLOSE:
             self._reset_file_state()
         if st.error == 0:
@@ -1345,8 +1431,8 @@ class I2CmicroSD:
             if not self._file_open:
                 self._last_error = MicroSDExpError.NO_FILE
             return 0
-        if self._read_started:
-            self._last_error = MicroSDExpError.INVALID  # read handle is write-only
+        if self._read_only or self._read_started:
+            self._last_error = MicroSDExpError.INVALID  # read handle is read-only
             return 0
         if self._append_mode:
             self._last_error = MicroSDExpError.INVALID
@@ -1365,6 +1451,9 @@ class I2CmicroSD:
         if not self._write(bytes([protocol.MICROSDEXP_CMD_WRITE]) + chunk):
             return 0
         self._written += len(chunk)
+        if self._cursor_valid:
+            self._cursor += len(chunk)
+            self._cursor_at = time.monotonic()
         self._last_error = MicroSDExpError.OK
         return len(chunk)
 
@@ -1373,8 +1462,13 @@ class I2CmicroSD:
         if not isinstance(n, int) or isinstance(n, bool) or n < 0:
             self._last_error = MicroSDExpError.INVALID
             return b""
-        if n == 0 or not self._file_open or not self._read_started or self._async_pending:
+        if n == 0 or not self._file_open or self._async_pending:
             return b""
+        if self._append_mode or not self._can_read:
+            return b""
+        if not self._read_started:
+            if not self._prime_read():
+                return b""
         st = self.read_status()
         if st is None:
             self._last_error = MicroSDExpError.NO_MODULE
@@ -1400,6 +1494,7 @@ class I2CmicroSD:
             self._last_error = MicroSDExpError.CARD_ERR
             self._reset_file_state()
             return b""
+        self._cursor_valid = False  # prefetch advances the module cursor
         self._last_error = MicroSDExpError.OK
         return got_bytes
 
@@ -1714,10 +1809,11 @@ class I2CmicroSD:
     def set_block_mode(self, mode):
         """Persist file (0) or raw block (1) mode via 0x53 and refresh caps.
 
-        While raw mode is active the module file API is disabled and the host
-        owns the card; only one side owns the filesystem at a time. Switch back
-        to file mode only after unmounting and syncing any host filesystem, or
-        when none was mounted.
+        When the module already reports the requested mode, the call is a
+        no-op and leaves an open file open. While raw mode is active the
+        module file API is disabled and the host owns the card; only one side
+        owns the filesystem at a time. Switch back to file mode only after
+        unmounting and syncing any host filesystem, or when none was mounted.
         """
         if (not isinstance(mode, int) or isinstance(mode, bool)
                 or mode not in (0, 1)):
@@ -1733,13 +1829,13 @@ class I2CmicroSD:
         if self._async_pending:
             self._last_error = MicroSDExpError.INVALID
             return False
-        if self._file_open:
-            if not self.close():
-                return False
         if caps.current_storage_mode == mode:
             self._sector_count_cache = None
             self._last_error = MicroSDExpError.OK
             return True
+        if self._file_open:
+            if not self.close():
+                return False
         if self.read_status() is None:
             self._last_error = MicroSDExpError.NO_MODULE
             return False
@@ -2016,6 +2112,8 @@ class I2CmicroSD:
         self._append_mode = True
         self._file_open = True
         self._read_started = False
+        self._read_only = False
+        self._can_read = False
         self._written = 0
         self._last_error = MicroSDExpError.OK
         self._last_active = time.monotonic()
@@ -2069,6 +2167,17 @@ class I2CmicroSD:
                 self._base_written = st2.result if st2 is not None else 0
                 self._file_open = True
                 self._read_started = False
+                self._read_only = cmd == protocol.MICROSDEXP_CMD_OPEN_READ
+                self._can_read = cmd in (protocol.MICROSDEXP_CMD_OPEN_READ,
+                                         protocol.MICROSDEXP_CMD_OPEN_RDWR)
+                if cmd == protocol.MICROSDEXP_CMD_OPEN_RDWR:
+                    # A same-path resume restores the saved cursor; let
+                    # position()/tell() learn the module's clamped value.
+                    self._cursor_valid = False
+                else:
+                    self._cursor = 0
+                    self._cursor_valid = True
+                    self._cursor_at = time.monotonic()
                 self._written = 0
                 self._last_error = MicroSDExpError.OK
                 return True
@@ -2082,23 +2191,133 @@ class I2CmicroSD:
         return self._open_via_cmd(protocol.MICROSDEXP_CMD_OPEN_WRITE, path)
 
     def open_read(self, path):
-        """OPEN_READ + prime the TX stream (0x23 with STOP)."""
-        if not self._open_via_cmd(protocol.MICROSDEXP_CMD_OPEN_READ, path):
+        """OPEN_READ (0x25). The first read() primes the TX stream.
+
+        Not priming here lets ``open_read()`` be followed by ``seek()`` and
+        then ``read()``; priming immediately would make the module refuse the
+        seek while the stream is active.
+        """
+        return self._open_via_cmd(protocol.MICROSDEXP_CMD_OPEN_READ, path)
+
+    def open_read_write(self, path):
+        """OPEN_RDWR (0x3E): open read/write without truncating.
+
+        A missing file is created. A same-path resume restores the preserved
+        cursor clamped to the file size; a different path starts at 0. The
+        first read() primes the read stream; write() works on the same handle.
+        """
+        if not self._guard_file_mode():
             return False
-        # Prime the read stream (C++ openRead does this STOP). A prime the
-        # module NACKs must not leave a stream that looks started: report the
-        # failure, release the module's one open file, and keep NO_FILE.
+        if not self._require_capability(protocol.MICROSDEXP_CAP_SEEK):
+            return False
+        return self._open_via_cmd(protocol.MICROSDEXP_CMD_OPEN_RDWR, path)
+
+    def _prime_read(self):
+        """Start the read stream (READ 0x23 with STOP) on the first read call.
+
+        A prime the module NACKs is not a primed stream: release the module's
+        one open file, drop local state and report NO_FILE.
+        """
         if not self._write(bytes([protocol.MICROSDEXP_CMD_READ])):
             self._write(bytes([protocol.MICROSDEXP_CMD_CLOSE_FLUSH]))
             self._reset_file_state()
             self._last_error = MicroSDExpError.NO_FILE
             return False
         self._read_started = True
-        st = self.read_status()
-        if st is not None:
-            self._base_written = st.result
         self._last_error = MicroSDExpError.OK
         return True
+
+    def seek(self, offset, origin=0):
+        """SEEK (0x3C): set the cursor to an absolute offset (origin 0).
+
+        Only origin 0 (START) is defined; any other origin is refused with
+        ``INVALID`` before bus traffic, as are a non-integer or out-of-range
+        offset. With no open file the result is ``NO_FILE``; on an append
+        handle it is ``INVALID``. The module refuses a seek past EOF on a
+        write or read/write handle and while a read stream is active. A read
+        handle may seek past EOF (the next read returns ``b""``).
+        """
+        if not self._guard_file_mode():
+            return False
+        if not self._require_capability(protocol.MICROSDEXP_CAP_SEEK):
+            return False
+        if (not isinstance(offset, int) or isinstance(offset, bool)
+                or offset < 0 or offset > 0xFFFFFFFFFFFFFFFF):
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        if (not isinstance(origin, int) or isinstance(origin, bool)
+                or origin != protocol.MICROSDEXP_SEEK_ORIGIN_START):
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        if not self._file_open:
+            self._last_error = MicroSDExpError.NO_FILE
+            return False
+        if self._append_mode:
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        done_before = self._op_done_before()
+        if done_before is None:
+            return False
+        payload = (bytes([protocol.MICROSDEXP_CMD_SEEK])
+                   + offset.to_bytes(8, "little") + bytes([origin]))
+        if not self._write(payload):
+            return False
+        err = self.wait_for_op_complete(done_before)
+        if err < 0:
+            self._last_error = MicroSDExpError.TIMEOUT
+            return False
+        if err != 0:
+            if err == protocol.MICROSDEXP_ERR_NO_FILE:
+                self._last_error = MicroSDExpError.NO_FILE
+            elif err == protocol.MICROSDEXP_ERR_INVALID:
+                self._last_error = MicroSDExpError.INVALID
+            else:
+                self._last_error = MicroSDExpError.CARD_ERR
+            return False
+        self._read_started = False  # the module accepted: no stream is active
+        self._cursor = offset
+        self._cursor_valid = True
+        self._cursor_at = time.monotonic()
+        self._last_error = MicroSDExpError.OK
+        return True
+
+    def tell(self):
+        """TELL (0x3D): query the module cursor (8 B LE). None on failure.
+
+        Valid with no file open (the module answers the last cursor). Always
+        queries the module and updates the cursor cache.
+        """
+        if not self._guard_file_mode():
+            return None
+        if not self._require_capability(protocol.MICROSDEXP_CAP_TELL):
+            return None
+        buf = bytearray(8)
+        if self._write_then_read(bytes([protocol.MICROSDEXP_CMD_TELL]),
+                                 8, buf) < 8:
+            self._last_error = MicroSDExpError.INVALID
+            return None
+        cursor = int.from_bytes(buf, "little")
+        self._cursor = cursor
+        self._cursor_valid = True
+        self._cursor_at = time.monotonic()
+        self._last_error = MicroSDExpError.OK
+        return cursor
+
+    def position(self):
+        """Cached cursor in bytes. Refreshes with TELL when invalid or stale.
+
+        The cache is refreshed after an idle gap of 5 s (the module's cursor
+        is authoritative; a read prefetch or an idle close can move it).
+        """
+        if (self._cursor_valid
+                and (time.monotonic() - self._cursor_at) <= 5.0):
+            return self._cursor
+        if self.tell() is not None:
+            return self._cursor
+        return self._cursor
 
     def write(self, data):
         """Flow-paced push. Returns bytes accepted."""
@@ -2111,8 +2330,8 @@ class I2CmicroSD:
         if not self._file_open:
             self._last_error = MicroSDExpError.NO_FILE
             return 0
-        if self._read_started:
-            self._last_error = MicroSDExpError.INVALID  # read handle is write-only
+        if self._read_only or self._read_started:
+            self._last_error = MicroSDExpError.INVALID  # read handle is read-only
             return 0
         if self._append_mode:
             off = 0
@@ -2124,11 +2343,15 @@ class I2CmicroSD:
                     return off
                 off += len(chunk)
             self._written += off
+            self._cursor_valid = False  # append writes land at EOF
             self._last_error = MicroSDExpError.OK
             return off
         buf = data if isinstance(data, bytes) else bytes(data)
         sent = self._push_write_bytes(memoryview(buf), 0, len(buf))
         self._written += sent
+        if sent and self._cursor_valid:
+            self._cursor += sent
+            self._cursor_at = time.monotonic()
         if sent == len(buf):
             self._last_error = MicroSDExpError.OK
         return sent
@@ -2208,6 +2431,9 @@ class I2CmicroSD:
         if self._append_mode:
             self._last_error = MicroSDExpError.INVALID
             return b""
+        if not self._read_started and self._can_read:
+            if not self._prime_read():
+                return b""
         out = None
         total = 0
         deadline = 0.0
@@ -2291,6 +2517,8 @@ class I2CmicroSD:
             self._last_error = MicroSDExpError.OK
         if total > 0:
             self._last_active = time.monotonic()
+        if total > 0 or done:
+            self._cursor_valid = False  # prefetch advances the module cursor
         self._written = total
         return out
 
@@ -2298,7 +2526,8 @@ class I2CmicroSD:
         if self._async_pending:
             self._last_error = MicroSDExpError.INVALID
             return False
-        if not self._file_open or self._append_mode or self._read_started:
+        if (not self._file_open or self._append_mode or self._read_started
+                or self._read_only):
             return True
         target = self._base_written + self._written
         ok = self.wait_for_committed(target)

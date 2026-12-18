@@ -71,7 +71,18 @@ MICROSDEXP_CMD_BITBANG_EXECUTE = 0x2D
 MICROSDEXP_CMD_BITBANG_CLEAR = 0x2E
 MICROSDEXP_CMD_REBOOT = 0x2F  # write: reboot module
 MICROSDEXP_CMD_CARD_PRESENT = 0x39  # read: 1 byte, 1 = card inserted
+MICROSDEXP_CMD_SEEK = 0x3C  # write: 8 B LE offset + 1 B origin (0 = start); STOP enqueues seek
+MICROSDEXP_CMD_TELL = 0x3D  # read: 8 B LE cursor position
+MICROSDEXP_CMD_OPEN_RDWR = 0x3E  # write: filename; open read/write without truncating (resume)
+MICROSDEXP_CMD_FILE_SIZE64 = 0x3F  # write: filename + STOP; read: 8 B LE size
 MICROSDEXP_CMD_CAPABILITIES = 0x45  # read: 32-byte capability frame
+
+# SEEK origin bytes (only START, value 0, is defined).
+MICROSDEXP_SEEK_ORIGIN_START = 0
+
+# Capability bits (bitmap A): bit 2 gates SEEK/OPEN_RDWR/FILE_SIZE64, bit 3 TELL.
+MICROSDEXP_CAP_SEEK = 1 << 2
+MICROSDEXP_CAP_TELL = 1 << 3
 
 # ---- Raw block mode (firmware v19.11+) ----
 MICROSDEXP_CMD_RAW_READ_SECTOR = 0x50  # raw mode: 4 B LE LBA -> 512 B TX drain

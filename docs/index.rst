@@ -8,6 +8,8 @@ expansion pins and bit-bang engine.
 
 Your application owns the I²C bus.
 
+**Where to buy:** the assembled `I²C microSD Expansion Module <https://www.tindie.com/products/uniquediscoveries/i2c-microsd-expansion-module/>`_ is available from Unique Discoveries on Tindie.
+
 .. code-block:: python
 
    import board

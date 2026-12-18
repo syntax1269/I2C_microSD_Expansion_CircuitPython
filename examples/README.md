@@ -38,6 +38,7 @@ just what it calls, but why, and which mistake it is avoiding.
 | 18 | `exhaustive.py` | The full command-table acceptance test |
 | 19 | `Webi2cmicroSD.py` | A Wi-Fi file browser: listing, upload, download, delete, JSON API |
 | 20 | `three_ways.py` | Direct file API, `I2CmicroSDVfs` facade, and raw sectors via `I2CSDBlockDev` |
+| 21 | `seek_and_tell.py` | `open_read_write()`, `seek()`, `tell()`, `position()`, `file_size64()` and the storage-mode check |
 
 ## Which file API should I use?
 
@@ -83,3 +84,7 @@ control, and do not ship it as-is.
 * Nothing in these examples depends on a particular board, module revision or
   firmware version. If a result looks wrong, run `diagnostics.py` first — the
   banner it prints identifies the module better than any version number.
+
+---
+
+**Where to buy:** the assembled [I²C microSD Expansion Module](https://www.tindie.com/products/uniquediscoveries/i2c-microsd-expansion-module/) is available from Unique Discoveries on Tindie.

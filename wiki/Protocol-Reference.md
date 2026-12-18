@@ -96,7 +96,7 @@ read; "W" means it is followed by a payload write.
 | `0x02` | `WRITE_FILE` | W | Payload; create/overwrite, write, close in one op |
 | `0x03` | `READ_FILE` | R | Opens the stored path and streams bytes via TX buffers |
 | `0x04` | `APPEND_FILE` | W | Payload; append, write, close in one op |
-| `0x05` | `FILE_SIZE` | R | Size (4 B LE) latched in `STATUS.result` |
+| `0x05` | `FILE_SIZE` | R | Size (4 B LE) latched in `STATUS.result` — deprecated; `0x3F` is authoritative |
 | `0x06` | `FILE_EXISTS` | R | `1` = exists, `0` = not found, in `STATUS.result` |
 | `0x07` | `IS_DIRECTORY` | R | `1` = directory, `0` = file, in `STATUS.result` |
 | `0x08` | `LIST_DIR` | R | Entry stream (see §6) |
@@ -165,6 +165,10 @@ that frame instead of assuming a pin's modes from its logical ID.
 | `0x29` | `CARD_INFO` | R | 24-byte card/volume snapshot (see §5) |
 | `0x2F` | `REBOOT` | W | No payload; reboot the module |
 | `0x39` | `CARD_PRESENT` | R | 1 byte: `1` while a card is inserted, `0` otherwise |
+| `0x3C` | `SEEK` | W | 9 B: `offset` (8 B LE) + `origin` (1 B, `0` = start); STOP enqueues seek |
+| `0x3D` | `TELL` | R | 8 B LE cursor position |
+| `0x3E` | `OPEN_RDWR` | W | Filename bytes; open read/write without truncating, resume same-path cursor |
+| `0x3F` | `FILE_SIZE64` | W / R | Filename bytes; STOP enqueues query, then read 8 B LE size |
 
 `FORMAT` modes:
 
@@ -175,7 +179,7 @@ that frame instead of assuming a pin's modes from its logical ID.
 | `2` | Force exFAT |
 
 All three modes destroy every file on the card. Mode `2` needs firmware with
-exFAT support (`CAPABILITIES` bitmap B bit 24) and a card large enough for
+exFAT support (`CAPABILITIES` bitmap B bit 8) and a card large enough for
 exFAT (at least 512 MiB); older firmware NACKs the mode byte. Mode `0` chooses
 exFAT above 32 GiB; use mode `2` to force exFAT on a smaller card. `FORMAT` is
 long-running and uses its own 300 s timeout budget (§8); poll `STATUS` for
@@ -243,6 +247,86 @@ unmounted and synced, or when no host filesystem was mounted. Do not switch to
 file mode while a host filesystem is mounted. Read capability byte 21
 (`storage_mode`) before choosing file or raw calls, and re-read it after a mode
 switch.
+
+### File positioning, resume-open and 64-bit size (firmware v19.12+)
+
+These commands add offset-based I/O to the asynchronous file API. `SEEK` and
+`TELL` act on the module's active file; there is no handle byte. The four
+commands are additive to protocol revision 2 and are advertised by bitmap A:
+bit 2 (`SEEK`) gates `SEEK`, `OPEN_RDWR` and `FILE_SIZE64`; bit 3 (`TELL`)
+gates `TELL`. Older firmware NACKs the command bytes.
+
+| Cmd | Name | Dir | Payload / response |
+|---|---|---|---|
+| `0x3C` | `SEEK` | W | 9 B: `offset` (8 B LE) + `origin` (1 B, must be `0` = start) |
+| `0x3D` | `TELL` | R | 8 B LE cursor position |
+| `0x3E` | `OPEN_RDWR` | W | Filename bytes; STOP enqueues open read/write without truncating |
+| `0x3F` | `FILE_SIZE64` | W / R | Filename bytes; STOP enqueues query, then read 8 B LE size |
+
+**SEEK (`0x3C`).** Write the 9-byte payload and STOP; remember
+`STATUS.opDone` first. Wait for `opDone` to advance and check the completion
+state like any other operation.
+
+| Condition | Result |
+|---|---|
+| No file open | `ERR_NO_FILE` (`1`) |
+| Origin not `0`, or a payload that is not 9 bytes | `ERR_INVALID` (`5`) |
+| Seek on an append handle | `ERR_INVALID` (`5`) |
+| Seek while a read stream is active (read not drained to EOF) or TX data is staged | `ERR_INVALID` (`5`) |
+| Seek past EOF on a write or read/write handle | `ERR_INVALID` (`5`); `offset == file size` is allowed |
+| Seek past EOF on a read handle | permitted; the next read reports EOF with 0 bytes |
+| Success | Cursor becomes `offset`; the next read or write starts there |
+
+Only origin `0` (`START`) is defined. The origin byte stays in the frame,
+reserved zero, so other origins can be added without a layout change.
+`OPEN_WRITE` truncates, so a write handle cannot resume an existing file — use
+`OPEN_RDWR` for resume.
+
+**TELL (`0x3D`).** Read 8 bytes little-endian; the answer is the active file's
+cursor, or the last cursor when no file is open. The cursor advances by bytes
+written and by bytes prefetched into the TX buffers for reads, so it can be
+ahead of the bytes the host has already drained. The module serves TELL from a
+worker-published RAM snapshot; no card access is needed.
+
+**OPEN_RDWR (`0x3E`).** Same path-and-STOP flow as `OPEN_WRITE` and `OPEN_READ`,
+but opens read/write without truncating (a missing file is created). If the
+path matches the previously open file, the preserved cursor is restored and
+clamped to the current file size; a different path starts at offset 0. The
+opened file accepts both `WRITE` (`0x22`) and `READ` (`0x23`).
+
+**FILE_SIZE64 (`0x3F`).** Write the NUL-terminated path and STOP, wait for
+`opDone` to advance, then read 8 bytes little-endian. It can size any file,
+open or not, and returns `0` for a missing file (the same convention as
+`0x05`). `0x05` `FILE_SIZE` remains available as a deprecated 32-bit query
+through `STATUS.result`; `0x3F` is authoritative and the only size query that
+reports files at or above 4 GiB.
+
+**Queries with an open session.** `FILE_SIZE`, `FILE_SIZE64`, `FILE_EXISTS` and
+`IS_DIRECTORY` are legal while a file is open and leave the session, cursor and
+read stream unchanged. They still replace the sticky `STATUS.result` latch, so
+write-progress polling (`result >= baseline + bytes`) is not reliable until a
+queued operation such as `CLOSE_FLUSH` clears the latch; a size query of a file
+open for writing also reports its last closed size (0 for a new file) until
+`CLOSE_FLUSH`.
+
+**Cursor lifetime.** One cursor belongs to the module's active file: set to 0
+by `OPEN_WRITE`, `OPEN_READ`, `OPEN_RDWR` on a new path and `FORMAT`; restored
+(clamped to file size) by `OPEN_RDWR` on the same path; preserved by
+`CLOSE_FLUSH` and idle auto-close; advanced by writes and read prefetch; set
+to the seek target by `SEEK`.
+
+**Host libraries and lazy reads.** `open_read()` does not send `READ` until the
+first read call, so `open_read()` → `seek()` → `read()` works.
+`open_read_write()` (`0x3E`) opens a read/write handle without truncating and
+behaves the same way, allowing reads and writes on one handle. `seek()` accepts
+origin `0` only, rejects a closed handle locally with `ERR_NO_FILE` and other
+invalid arguments with `ERR_INVALID`, and returns the module's error for a
+refused seek. Host libraries cache the last known cursor and refresh it with
+`TELL` when the cache is invalid or after an idle gap of 5 s; `tell()` always
+queries the module.
+
+In raw block mode all four commands are NACKed at the command byte, like the
+other file commands.
 
 ### Bit-bang engine
 
@@ -507,14 +591,14 @@ This keeps older firmware usable, including v19.9.50, whose pin table matches
 the six-pin row. When a frame advertises a non-zero mask, the frame is
 authoritative for all six slots, and the fallback is not used.
 
-Bitmap A, the commands the firmware implements:
+Bitmap A, the commands the firmware implements (wire bit numbers):
 
 | Bit | Feature |
 |---|---|
 | 0 | `RENAME` |
 | 1 | `ATOMIC_REPLACE` |
-| 2 | `SEEK` |
-| 3 | `TELL` |
+| 2 | `SEEK` (`0x3C`) — also gates `OPEN_RDWR` (`0x3E`) and `FILE_SIZE64` (`0x3F`) |
+| 3 | `TELL` (`0x3D`) |
 | 4 | `CRC16` |
 | 20 | `RAW_READ_SECTOR` (`0x50`) |
 | 21 | `RAW_WRITE_SECTOR` (`0x51`) |
@@ -523,37 +607,55 @@ Bitmap A, the commands the firmware implements:
 | 25 | `CRC32` |
 | 27 | `COPY_PROGRESS` |
 
-Bitmap B, algorithms, modes and features that are not commands:
+Bitmap B, algorithms, modes and features that are not commands (wire bit
+numbers):
 
 | Bit | Feature |
 |---|---|
-| 16 | packet CRC-16 |
-| 17 | file CRC-32 |
-| 20 | `BLOCK_MODE_PERSIST` — EEPROM persistence for raw block mode (bitmap B bit 4) |
-| 21 | `BLOCK_ERASE_IOCTL` — block erase ioctl (bitmap B bit 5; not advertised) |
-| 22 | `UTF8_NAMES` — paths may carry non-ASCII UTF-8 bytes |
-| 23 | two open files |
-| 24 | exFAT |
-| 26 | `NEO_LOOP` — bit-bang NeoPixel loop profile (`0x2B`–`0x2E`, profile `0x03`) |
+| 0 | `PKT_CRC16` — packet CRC-16 |
+| 1 | `FILE_CRC32` — file CRC-32 |
+| 4 | `BLOCK_MODE_PERSIST` — EEPROM persistence for raw block mode |
+| 5 | `BLOCK_ERASE_IOCTL` — block erase ioctl (not advertised) |
+| 6 | `UTF8_NAMES` — paths may carry non-ASCII UTF-8 bytes |
+| 7 | `TWO_OPEN_FILES` — two simultaneous open files |
+| 8 | `EXFAT` — exFAT volume support |
+| 10 | `NEO_LOOP` — bit-bang NeoPixel loop profile (`0x2B`–`0x2E`, profile `0x03`) |
 
-Bitmap B bit numbers in this table are positions in the 32-bit feature word:
-bitmap B starts at 16, so bitmap B bit 4 is word bit 20. `BLOCK_MODE_PERSIST`
-means `BLOCK_MODE` (`0x53`) persists the selected mode in EEPROM; both it and
-the raw command bits (`RAW_READ_SECTOR`, `RAW_WRITE_SECTOR`, `BLOCK_MODE`) must
-be set before a host offers raw block mode.
+Every number in both tables is a **wire bit number**: bit N is `1 << N` in
+that bitmap's 32-bit `features_a` or `features_b` value from the frame. The
+legacy `supports(mask)` helper in the Arduino, ESP-IDF, Zephyr, CircuitPython,
+MicroPython and Qwiic Python ports applies one fixed mapping: `mask < 1 << 16`
+tests bitmap A at those bit numbers, and `mask >= 1 << 16` tests bitmap B at
+bit `mask >> 16`. In the C ports (Arduino, ESP-IDF, Zephyr) the
+`MICROSDEXP_CAPB_*` constants are therefore bitmap B bit N shifted to
+`1 << (16 + N)` for that helper; in the Python ports
+`MICROSDEXP_CAPB_BLOCK_MODE_PERSIST` is the wire mask `1 << 4`, tested
+directly against `features_b`. That helper cannot address bitmap A bits
+16..31 because their masks collide with bitmap B bits 0..15; use the
+per-bitmap helpers instead: `supportsA(CapABit)` and `supportsB(CapBBit)` in
+Arduino and ESP-IDF (typed enumerations carrying the wire-bit masks),
+`microsdexp_supports_a()` and `microsdexp_supports_b()` in Zephyr, or
+`supports_a(bit)` and `supports_b(bit)` in the Python ports. Bitmap B bits are
+tested with their wire masks there (`supportsB(CapBBit::EXFAT)` or
+`supports_b(1 << 8)`).
 
-`NEO_LOOP` moved from bit 22 to bit 26 in firmware v18.12.81 and v19.9.2: bit 22 is `UTF8_NAMES` here and in every host header, and no bit
+`BLOCK_MODE_PERSIST` means `BLOCK_MODE` (`0x53`) persists the selected mode in
+EEPROM; both it and the raw command bits (`RAW_READ_SECTOR`,
+`RAW_WRITE_SECTOR`, `BLOCK_MODE`) must be set before a host offers raw block
+mode.
+
+`NEO_LOOP` moved from bitmap B bit 6 to bit 10 in firmware v18.12.81 and
+v19.9.2: bit 6 is `UTF8_NAMES` here and in every host header, and no bit
 carries two meanings. A frame from v18.12.80 or older reports `NEO_LOOP` on
-bit 22, where this table puts `UTF8_NAMES` — a firmware defect fixed in
-v18.12.81, not a host bug. Bit numbers are positions in the 32-bit feature word, which is
-what the header constants use: bitmap B starts at 16.
+bitmap B bit 6, where this table puts `UTF8_NAMES` — a firmware defect fixed in
+v18.12.81, not a host bug.
 
 Reserved bits read `0` and must be ignored, so a host that tests only the bits it
 knows keeps working against newer firmware. A reserved bit can still arrive
-set (v18.12.80 set bit 22), so never infer "unsupported" from a bit you do not
-understand.
+set (v18.12.80 set bitmap B bit 6), so never infer "unsupported" from a bit you
+do not understand.
 
-`UTF8_NAMES` (bitmap B bit 22) reports whether the module's FAT layer accepts
+`UTF8_NAMES` (bitmap B bit 6) reports whether the module's FAT layer accepts
 non-ASCII bytes as UTF-8. No firmware sets it: v18.12.81 and v19.9.2 clear it (frames up to v18.12.80 set it without implementing the
 path), and while it is clear a path containing a byte ≥ 0x80 fails `OPEN`
 with `ERR_OPEN`. Test the bit rather than infer the capability from the
@@ -617,7 +719,7 @@ no case folding, no separator rewriting, no short-name generation.
 | Root | Implicit, and a leading `/` is optional: `DIR/FILE` and `/DIR/FILE` address the same entry. |
 | Directory marker | A trailing `/` means directory: `LOGS` and `LOGS/` address the same directory. |
 | Length | At most the module's reported `max_path` — 259 bytes on current firmware — not counting the NUL. Hosts reject an overlong path before any I²C traffic. |
-| Encoding | Hosts pass bytes through untouched and never transliterate or normalise. The module's FAT layer is byte-ASCII: with `UTF8_NAMES` (bitmap B bit 22) clear — every v18 firmware — a path containing a byte ≥ 0x80 fails `OPEN` with `ERR_OPEN`. Firmware that sets the bit accepts well-formed UTF-8; malformed byte sequences stay refused either way. |
+| Encoding | Hosts pass bytes through untouched and never transliterate or normalise. The module's FAT layer is byte-ASCII: with `UTF8_NAMES` (bitmap B bit 6) clear — every v18 firmware — a path containing a byte ≥ 0x80 fails `OPEN` with `ERR_OPEN`. Firmware that sets the bit accepts well-formed UTF-8; malformed byte sequences stay refused either way. |
 | Empty path | Rejected by the host (`OPEN`/`INVALID`) without bus traffic. |
 | Dot segments | `.` and `..` are not resolved by the host and are not part of the contract; build paths from the card root. |
 
@@ -643,7 +745,7 @@ a number that the next file created in that directory can claim. Never cache an
 alias, write it into a config file, or rely on it across power cycles.
 
 A listed name is only as good as the module's name handling. While `UTF8_NAMES`
-(bitmap B bit 22) is clear — every v18 firmware — `LIST_DIR` renders a character
+(bitmap B bit 6) is clear — every v18 firmware — `LIST_DIR` renders a character
 at or above 0x80 as `?`, so a name read back from a listing is not always a name
 that can be opened. Build paths from names the module itself created, or from
 ASCII you chose.

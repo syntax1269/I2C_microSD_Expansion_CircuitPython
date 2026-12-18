@@ -3,6 +3,8 @@
 The module needs four connections. It translates bus logic levels, so no external
 level shifter is required.
 
+**Where to buy:** the assembled [I²C microSD Expansion Module](https://www.tindie.com/products/uniquediscoveries/i2c-microsd-expansion-module/) is available from Unique Discoveries on Tindie.
+
 ## Basic connection
 
 | Board pin | Module pin |
