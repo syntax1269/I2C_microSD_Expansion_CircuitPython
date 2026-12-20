@@ -84,18 +84,22 @@ length=None)`, `bitbang_execute(profile)`, `bitbang_clear()`,
 `mode` is `0..4`; any other value is refused with `INVALID` and no bus traffic.
 `set_pin_mode()`, `pwm_write()` and `adc_pin()` also check the pin's advertised
 mode mask and refuse an absent pin or unsupported mode locally with `INVALID`.
-`bitbang_set_mode()` accepts only IDs 5, 2 and 3, the pins the engine drives;
-those are PA5 and PB2/PB3 on the three-pin layout, or PA5 and PA6/PA7 on the
-six-pin layout. `bitbang_clear()` returns `True` on ACK and `False` on NACK.
+`bitbang_set_mode()` accepts only IDs 5, 2 and 3, the pins the engine drives:
+PA5, PA6 and PA7. `bitbang_clear()` returns `True` on ACK and `False` on NACK.
 
-| Layout | Pins and valid modes |
-|---|---|
-| Three-pin | PA5: all five modes + ADC read; PB2: digital + PWM; PB3: digital + threshold PWM. PA0/PA1/PA4 absent. |
-| Six-pin | PA5: all five modes + ADC read; PA6/PA7: digital + analog input, no PWM (no ADC read command); PA0: digital only; PA1: digital + PWM; PA4: all five modes + ADC read. |
+The six-pin layout is the only supported layout:
 
-`adc_pin(pin)` has read commands for PA5 and PA4 only. `PB2_SET_MODE` and
-`PB3_SET_MODE` are the legacy slot names for logical IDs 2 and 3; on the six-pin
-layout they address PA6 and PA7.
+| Pin | Logical ID | Valid modes |
+|---|---|---|
+| PA5 | `5` | all five modes + ADC read (`0x18`) |
+| PA6 | `2` | digital + analog input, no PWM (no ADC read command) |
+| PA7 | `3` | digital + analog input, no PWM (no ADC read command) |
+| PA0 | `0` | digital only |
+| PA1 | `1` | digital + PWM |
+| PA4 | `4` | all five modes + ADC read (`0x34`) |
+
+`adc_pin(pin)` has read commands for PA5 and PA4 only. `PA6_SET_MODE` and
+`PA7_SET_MODE` are the commands for logical IDs 2 and 3.
 
 ### Housekeeping
 
@@ -117,6 +121,8 @@ exFAT above 32 GiB; mode `2` needs a card of at least 512 MiB. `begin_format()`
 accepts the same three modes.
 
 ### VFS facade and raw block mode
+
+See the [raw block mode guide](https://github.com/syntax1269/I2C-microSD-Expansion/blob/main/docs/raw-block-mode.md) for the mode-switch contract, destructive-write warnings and recovery.
 
 `I2CmicroSDVfs(microSDexp)` is imported from `i2c_microsd_module` and exposes
 `mount()`, `umount()`, `open()`, `ilistdir()`, `listdir()`, `stat()`,
@@ -156,13 +162,15 @@ Parsed from capability frame bytes `0..29`: `rev`, `fw_major`, `fw_minor`,
 `fw_patch`, `features_a`, `features_b`, `max_path`, `rx_block_bytes`,
 `tx_block_bytes`, `expansion_pin_count`, `card_detect_present`,
 `max_open_files`, `current_storage_mode` (capability byte 21: `0` = file mode,
-`1` = raw block mode), `max_file_name`, `pin_name_scheme` (`0` =
-PA5/PB2/PB3/PA0/PA1/PA4, `1` = PA5/PA6/PA7/PA0/PA1/PA4),
-`pin_valid_modes` (six bitmasks in `PIN_MODE_READ` wire order; bit `m` means
-mode `m` is valid) and `pin_modes_advertised` (false when the frame used the
-pre-extension fallback). Methods: `pin_names()`, `pin_name(pin_id)`,
-`pin_mode_mask(pin_id)` and `pin_supports_mode(pin_id, mode)`. A zero-mask frame
-from pre-extension firmware falls back by `expansion_pin_count` (6 or 3).
+`1` = raw block mode), `max_file_name`, `pin_name_scheme` (always `1` for the
+six-pin names PA5, PA6, PA7, PA0, PA1, PA4), `pin_valid_modes` (six bitmasks in
+`PIN_MODE_READ` wire order; bit `m` means mode `m` is valid) and
+`pin_modes_advertised` (false when the frame used the pre-extension fallback).
+Methods: `pin_names()`, `pin_name(pin_id)`, `pin_mode_mask(pin_id)` and
+`pin_supports_mode(pin_id, mode)`. A zero-mask frame from pre-extension
+firmware falls back by `expansion_pin_count`: 6 uses the six-pin masks, and any
+other count reports every pin absent. With no valid frame, scheme `1` and mask
+`0x1F` for every slot allow modes 0..4 locally.
 
 ## `DirEntry`
 

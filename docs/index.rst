@@ -159,7 +159,9 @@ a command without waiting; :meth:`~i2c_microsd_module.I2CmicroSD.poll_op` or
 and returns ``ASYNC_BUSY``, ``ASYNC_OK`` or a module error. ``write_now`` and
 ``read_now`` move only what fits right now (zero/empty means "try again"), and
 ``committed_bytes`` reports the commit counter. Only one operation may be
-pending at a time. No feature flag is needed; the blocking API is unchanged.
+pending at a time. While an async operation is pending, synchronous queries and
+``list_dir()`` are refused locally with ``INVALID`` and send no bus traffic. No
+feature flag is needed; the blocking API is unchanged.
 
 Checked queries
 ---------------

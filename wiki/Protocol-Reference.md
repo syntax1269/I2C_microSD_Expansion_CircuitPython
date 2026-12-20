@@ -114,14 +114,14 @@ read; "W" means it is followed by a payload write.
 |---|---|---|---|
 | `0x10` | `PA5_SET_MODE` | W | 1 B mode (`0` = digital output; valid modes per pin in §7) |
 | `0x11` | `PA5_CONTROL` | W | Mode-dependent control value |
-| `0x12` | `PB2_SET_MODE` | W | 1 B mode for logical pin ID 2 |
-| `0x13` | `PB2_CONTROL` | W | Mode-dependent control value for ID 2 |
-| `0x14` | `PB3_SET_MODE` | W | 1 B mode for logical pin ID 3 |
-| `0x15` | `PB3_CONTROL` | W | Mode-dependent control value for ID 3 |
+| `0x12` | `PA6_SET_MODE` | W | 1 B mode for logical pin ID 2 |
+| `0x13` | `PA6_CONTROL` | W | Mode-dependent control value for ID 2 |
+| `0x14` | `PA7_SET_MODE` | W | 1 B mode for logical pin ID 3 |
+| `0x15` | `PA7_CONTROL` | W | Mode-dependent control value for ID 3 |
 | `0x16` | `I2C_SET_ADDR` | W | 1 B new address (`0x6A`–`0x6F`) |
 | `0x17` | `TEMP_READ` | R | 2-byte integer Kelvin (LE), rounded to whole K |
 | `0x18` | `ADC_READ_PA5` | R | 12-bit ADC word |
-| `0x19` | `ADC_READ_PB3` | R | Always `0xFF` — no ADC read command for ID 3 |
+| `0x19` | `ADC_READ_PA7` | R | Always `0xFF` — no ADC read command for ID 3 |
 | `0x1A` | `SAVEEEPROM` | W | No payload; persist pin modes + I²C address |
 | `0x1B` | `MODULE_CLOCK` | R | 4-byte LE measured CPU Hz (see §7) |
 | `0x1C` | `PIN_STATE_READ` | R | Mask: PA5 = bit 0, ID 2 = bit 1, ID 3 = bit 2, PA4 = bit 3, PA0 = bit 4, PA1 = bit 5 |
@@ -131,8 +131,8 @@ read; "W" means it is followed by a payload write.
 
 ### Expansion pins
 
-The module breaks out up to six user pins. The first three wire slots keep their
-command bytes; PA0, PA1 and PA4 add dedicated pairs, plus an ADC read for PA4.
+The module breaks out six user pins. PA5, PA6 and PA7 use the original command
+bytes; PA0, PA1 and PA4 add dedicated pairs, plus an ADC read for PA4.
 
 | Cmd | Name | Dir | Payload / response |
 |---|---|---|---|
@@ -141,15 +141,14 @@ command bytes; PA0, PA1 and PA4 add dedicated pairs, plus an ADC read for PA4.
 | `0x35` / `0x36` | `PA1_SET_MODE` / `PA1_CONTROL` | W | 1 B mode / level |
 | `0x37` / `0x38` | `PA4_SET_MODE` / `PA4_CONTROL` | W | 1 B mode / level |
 
-Logical pin IDs are `PA0 = 0`, `PA1 = 1`, `PA4 = 4`, `PA5 = 5`, ID `2` and ID
-`3`. ID `7` is reserved. The names of ID `2` and ID `3` depend on the board
-layout: they are **PB2** and **PB3** on the three-pin layout, and **PA6** and
-**PA7** on the six-pin layout. `PB2_SET_MODE` and `PB3_SET_MODE` are the legacy
-command names for IDs `2` and `3`; they address PA6 and PA7 on a six-pin board.
+Logical pin IDs are fixed: `PA0 = 0`, `PA1 = 1`, `PA6 = 2`, `PA7 = 3`, `PA4 =
+4`, `PA5 = 5`. ID `7` is reserved. The six-pin layout is the only supported
+layout. `PA6_SET_MODE`, `PA7_SET_MODE`, `PA6_CONTROL` and `PA7_CONTROL` are the
+commands for IDs `2` and `3`.
 
-The valid modes for each pin are board-specific and are reported by the
-`CAPABILITIES` frame (§7). Read `pin_name_scheme` and `pin_valid_modes[]` from
-that frame instead of assuming a pin's modes from its logical ID.
+The valid modes for each pin are reported by the `CAPABILITIES` frame (§7).
+Read `pin_valid_modes[]` from that frame instead of assuming a pin's modes from
+its logical ID.
 
 ### Asynchronous (streaming) protocol, revision 2
 
@@ -190,6 +189,8 @@ completion.
 The module can present the card as a raw 512-byte-sector block device instead
 of mounting a filesystem. Raw block mode is selected with `BLOCK_MODE` and is
 reported in `CAPABILITIES` byte 21 (`0` = file mode, `1` = raw block mode).
+See the [raw block mode guide](../docs/raw-block-mode.md) for the user-facing
+workflow, safety warnings and examples.
 
 | Cmd | Name | Dir | Payload / response |
 |---|---|---|---|
@@ -337,9 +338,8 @@ other file commands.
 | `0x2D` | `BITBANG_EXECUTE` | W | 1 B profile: `1` = NeoPixel, `2` = script |
 | `0x2E` | `BITBANG_CLEAR` | W | No payload; zero workspace + length mark |
 
-Pin IDs are the **module port numbers** (`PA5 = 5`, ID 2 = `2`, ID 3 = `3`), not
-the connector pin positions. ID 2 and ID 3 are PB2/PB3 on the three-pin layout
-and PA6/PA7 on the six-pin layout. `BITBANG_SET_MODE` selects the data pin but
+Pin IDs are the **module port numbers** (`PA5 = 5`, `PA6 = 2`, `PA7 = 3`), not
+the connector pin positions. `BITBANG_SET_MODE` selects the data pin but
 does **not** set its direction — use the `SET_MODE` commands (`0x10`/`0x12`/
 `0x14`) with mode `0` for that.
 
@@ -397,6 +397,28 @@ does **not** set its direction — use the `SET_MODE` commands (`0x10`/`0x12`/
 
 Those two rules are the complete completion algorithm: wait for `opDone` to
 advance, then read `result`.
+
+### Durability and interrupted operations
+
+- `CLOSE_FLUSH` (`0x24`) flushes the module's write buffers, commits the written
+  bytes to the card and closes the open file. Host `sync()` waits for the
+  committed byte count without closing; host `close()` waits for commit and then
+  sends `CLOSE_FLUSH`. Both wait for `opDone` and the commit count before
+  reporting success.
+- A successful commit means the module has written and closed its side of the
+  file. It is not a power-failure transaction guarantee: the SD card may still
+  be finishing internal flash programming, and power loss during a directory or
+  FAT metadata update can damage the filesystem and may require filesystem
+  repair or a reformat.
+- `APPEND_FILE` (`0x04`) opens the file, appends its payload and closes the file
+  in one operation, so each append chunk is committed independently. Host append
+  helpers split payloads larger than the chunk limit into several commands. If a
+  bus, card or power failure interrupts a multi-chunk append or a streaming
+  write, the chunks already committed stay in the file as a committed prefix;
+  the uncommitted remainder is lost and the call reports an error.
+- The protocol defines no automatic filesystem repair or rollback. An
+  application that needs an all-or-nothing update must use a staged, checksummed
+  file and validate it on read.
 
 ## 4. Little-endian convention
 
@@ -513,10 +535,10 @@ commands and no optional features.
 | 20 | 1 | `max_open_files` | files that may be open at once |
 | 21 | 1 | `storage_mode` | `0` = file mode, `1` = raw block mode |
 | 22 | 1 | `max_name_bytes` | per-component name limit |
-| 23 | 1 | `pin_name_scheme` | pin label scheme; see below |
+| 23 | 1 | `pin_name_scheme` | pin label scheme; always `1` (see below) |
 | 24 | 1 | `pin_valid_modes[0]` | valid-mode mask for wire slot 0 (PA5) |
-| 25 | 1 | `pin_valid_modes[1]` | valid-mode mask for slot 1 (PB2 or PA6) |
-| 26 | 1 | `pin_valid_modes[2]` | valid-mode mask for slot 2 (PB3 or PA7) |
+| 25 | 1 | `pin_valid_modes[1]` | valid-mode mask for slot 1 (PA6) |
+| 26 | 1 | `pin_valid_modes[2]` | valid-mode mask for slot 2 (PA7) |
 | 27 | 1 | `pin_valid_modes[3]` | valid-mode mask for slot 3 (PA0) |
 | 28 | 1 | `pin_valid_modes[4]` | valid-mode mask for slot 4 (PA1) |
 | 29 | 1 | `pin_valid_modes[5]` | valid-mode mask for slot 5 (PA4) |
@@ -534,16 +556,9 @@ commands. Host libraries cache the frame and refresh it after `begin()`,
 
 #### Pin names and valid modes (bytes 23–29)
 
-`pin_name_scheme` selects the labels for the six wire slots in `PIN_MODE_READ`
-order:
-
-| Value | Slot names in wire order (0..5) |
-|---|---|
-| `0` | PA5, PB2, PB3, PA0, PA1, PA4 |
-| `1` | PA5, PA6, PA7, PA0, PA1, PA4 |
-
-Values 2..255 are reserved and must be treated like scheme `0` by a host that
-does not know them.
+`pin_name_scheme` is always `1`. The six wire slots in `PIN_MODE_READ` order
+are PA5, PA6, PA7, PA0, PA1, PA4. A host normalizes any other value to scheme
+`1` and the same six names; no other pin layout is supported.
 
 Each `pin_valid_modes[i]` byte is a bitmask of the modes that pin accepts in
 `SET_MODE` and reports in `PIN_MODE_READ`:
@@ -572,24 +587,30 @@ Examples:
 | `0x0D` | digital output, digital input, input pull-up — digital only |
 | `0x00` | absent / none |
 
-For a six-pin board the hardware table is `pin_name_scheme = 1` and masks
+The six-pin hardware table is `pin_name_scheme = 1` and masks
 `1F 1D 1D 0D 0F 1F`: PA5 all modes; PA6 and PA7 digital + analog input, no PWM;
-PA0 digital only; PA1 digital + PWM; PA4 all modes. A three-pin board is
-`pin_name_scheme = 0` and masks `1F 0F 0F 00 00 00`: PA5 all modes, PB2 and PB3
-digital + PWM, the other three slots absent.
+PA0 digital only; PA1 digital + PWM; PA4 all modes.
 
 **Pre-extension frames.** Firmware that does not yet fill bytes 23–29 reports
 all seven bytes as zero. If all six `pin_valid_modes[]` bytes are zero, a host
-must use the fallback table for the frame's `expansion_pin_count`:
+uses the fallback for the frame's `expansion_pin_count`:
 
 | `expansion_pin_count` | Scheme | Masks |
 |---|---|---|
 | 6 | `1` | `1F 1D 1D 0D 0F 1F` |
-| 3 | `0` | `1F 0F 0F 00 00 00` |
+| any other value | `1` | `00 00 00 00 00 00` |
 
 This keeps older firmware usable, including v19.9.50, whose pin table matches
-the six-pin row. When a frame advertises a non-zero mask, the frame is
-authoritative for all six slots, and the fallback is not used.
+the six-pin row. For any other `expansion_pin_count`, every slot is absent and
+the host refuses pin-mode and PWM calls locally. When a frame advertises a
+non-zero mask, the frame is authoritative for those slots and the fallback is
+not used; slots at or above `expansion_pin_count` remain absent.
+
+**No capability frame.** When `CAPABILITIES` is not implemented (NACK) or the
+frame is discarded as invalid, a host assumes the baseline command set and uses
+scheme `1` with mask `1F` for every slot: every pin ID accepts every mode
+`0..4` locally, and the module remains the authority on whether it executes the
+command.
 
 Bitmap A, the commands the firmware implements (wire bit numbers):
 
@@ -655,6 +676,55 @@ knows keeps working against newer firmware. A reserved bit can still arrive
 set (v18.12.80 set bitmap B bit 6), so never infer "unsupported" from a bit you
 do not understand.
 
+### Baseline requirements versus optional capabilities
+
+**Mandatory for every protocol-revision-2 implementation (baseline):**
+
+- Command framing and the one-command-per-transaction rule in §1–§2.
+- STATUS parsing, `opDone`/`result` handling, error mapping and timeout
+  scaling in §3, §8 and §9.
+- File, directory and query commands in the reference command table that are
+  marked baseline; they do not depend on an optional capability bit.
+- `CAPABILITIES` (`0x45`) with CRC-16 when the firmware advertises the
+  command, including the documented fallback when the frame is absent or
+  invalid.
+- Length and syntax checks before I2C, including empty and overlong path
+  rejection, and the path rules in §9.
+
+**Optional or firmware/hardware-dependent:** every capability bit listed in
+bitmap A and bitmap B below is optional. A host must not infer one from
+`revision == 2`; test the specific bit and use its fallback when it is clear.
+
+| Capability | Fallback when the bit is clear |
+|---|---|
+| `RENAME` (A0), `ATOMIC_REPLACE` (A1) | Refuse the helper locally with `UNSUPPORTED` before bus traffic; use the baseline remove/create sequence only where the application accepts its non-atomic result. |
+| `SEEK` (A2), `TELL` (A3) | Refuse positioning helpers locally with `UNSUPPORTED`; close and reopen a file for sequential access. `SEEK` also gates `OPEN_RDWR` and `FILE_SIZE64`. |
+| `CRC16` (A4), `CRC32` (A25), `FILE_CRC32` (B1), `PKT_CRC16` (B0) | Refuse the checksum helper locally with `UNSUPPORTED` or compute a checksum over data the host already reads; baseline frames are unchanged. |
+| `RAW_READ_SECTOR` (A20), `RAW_WRITE_SECTOR` (A21), `BLOCK_MODE` (A23), `BLOCK_MODE_PERSIST` (B4) | Refuse raw helpers locally with `UNSUPPORTED` or `WRONG_MODE`; raw mode requires all four bits together. Use file mode only. |
+| `CARD_PRESENT` (A24) | Treat card presence as unavailable; rely on STATUS/CARD_INFO errors from baseline commands. |
+| `COPY_PROGRESS` (A27) | Do not report copy progress; wait for completion with the baseline STATUS polling path. |
+| `BLOCK_ERASE_IOCTL` (B5, not advertised) | Refuse block erase ioctl locally; do not send an unadvertised command. |
+| `UTF8_NAMES` (B6) | Treat names as byte-ASCII; host passes bytes unchanged and expects `OPEN`/`ERR_OPEN` for non-ASCII names the module cannot handle. |
+| `TWO_OPEN_FILES` (B7) | Keep one file open at a time; refuse a second open locally. |
+| `EXFAT` (B8) | Refuse `FORMAT` mode `2` locally with `UNSUPPORTED`; use FAT modes. |
+| `NEO_LOOP` (B10) | Refuse the loop profile locally with `UNSUPPORTED`; refresh NeoPixel frames from the host. |
+
+**Missing, malformed or future capability frames:** a NACK, a short frame, a
+bad CRC, an unsupported `rev` (other than `2`), an out-of-range `storage_mode`
+or a zero `max_name_bytes` discards the frame and uses the documented baseline
+fallback (in particular, no optional feature is enabled). Reserved bits read
+`0` and are ignored; a reserved bit set in a frame never enables a feature.
+Unknown capability revisions are treated as revision 2 baseline plus only the
+bits defined by this reference.
+
+**Mutually exclusive storage modes:** file and raw storage modes are exclusive;
+see the [raw block mode guide](../docs/raw-block-mode.md). Host libraries with a
+raw API refuse file calls locally with `WRONG_MODE` when cached capability
+byte 21 is `1`, and refuse raw calls in file mode with `WRONG_MODE` or
+`UNSUPPORTED` before bus traffic. Host libraries without a raw API still refuse
+file, directory, query, format and positioning calls when cached byte 21
+reports raw mode.
+
 `UTF8_NAMES` (bitmap B bit 6) reports whether the module's FAT layer accepts
 non-ASCII bytes as UTF-8. No firmware sets it: v18.12.81 and v19.9.2 clear it (frames up to v18.12.80 set it without implementing the
 path), and while it is clear a path containing a byte ≥ 0x80 fails `OPEN`
@@ -670,20 +740,20 @@ frame is authoritative.
 
 `R addr [0x1E] -> 6 bytes`, one byte per pin in wire-slot order:
 
-| Byte | Pin (scheme 0) | Pin (scheme 1) | Logical pin ID |
-|---|---|---|---|
-| 0 | PA5 | PA5 | `5` |
-| 1 | PB2 | PA6 | `2` |
-| 2 | PB3 | PA7 | `3` |
-| 3 | PA0 | PA0 | `0` |
-| 4 | PA1 | PA1 | `1` |
-| 5 | PA4 | PA4 | `4` |
+| Byte | Pin | Logical pin ID |
+|---|---|---|
+| 0 | PA5 | `5` |
+| 1 | PA6 | `2` |
+| 2 | PA7 | `3` |
+| 3 | PA0 | `0` |
+| 4 | PA1 | `1` |
+| 5 | PA4 | `4` |
 
 Each byte holds the configured mode: `0` DIGITAL_OUTPUT, `1` PWM_OUTPUT,
 `2` DIGITAL_INPUT, `3` INPUT_PULLUP, `4` ANALOG_INPUT. `0xFF` means the pin is
 **not present on the board**. Host libraries expose either a single-pin query or
-a six-byte read; absent pins still read as `0xFF`. The pin names come from the
-`CAPABILITIES` frame's `pin_name_scheme`; `PIN_MODE_READ` itself has no names.
+a six-byte read; absent pins still read as `0xFF`. The six-pin labels are fixed;
+`PIN_MODE_READ` itself has no names.
 
 ### VOLUME_NAME (`0x1F`)
 
@@ -715,13 +785,14 @@ no case folding, no separator rewriting, no short-name generation.
 
 | Rule | Behaviour |
 |---|---|
-| Separator | `/` only. A backslash is an ordinary filename character, never a separator. |
-| Root | Implicit, and a leading `/` is optional: `DIR/FILE` and `/DIR/FILE` address the same entry. |
-| Directory marker | A trailing `/` means directory: `LOGS` and `LOGS/` address the same directory. |
-| Length | At most the module's reported `max_path` — 259 bytes on current firmware — not counting the NUL. Hosts reject an overlong path before any I²C traffic. |
-| Encoding | Hosts pass bytes through untouched and never transliterate or normalise. The module's FAT layer is byte-ASCII: with `UTF8_NAMES` (bitmap B bit 6) clear — every v18 firmware — a path containing a byte ≥ 0x80 fails `OPEN` with `ERR_OPEN`. Firmware that sets the bit accepts well-formed UTF-8; malformed byte sequences stay refused either way. |
-| Empty path | Rejected by the host (`OPEN`/`INVALID`) without bus traffic. |
-| Dot segments | `.` and `..` are not resolved by the host and are not part of the contract; build paths from the card root. |
+| Separator | `/` only. A backslash is an ordinary filename character, never a separator, and is passed through unchanged. |
+| Root | Implicit, and a leading `/` is optional: `DIR/FILE` and `/DIR/FILE` address the same entry. `/` alone is the root path. |
+| Directory marker | A trailing `/` means directory: `LOGS` and `LOGS/` address the same directory. A leading or trailing `/` is preserved on the wire. |
+| Length | At most the module's reported `max_path` — 259 bytes on current firmware — counted in encoded bytes, not characters, and not counting the NUL. A 259-byte path is accepted; a 260-byte path is rejected before any I²C traffic. |
+| Encoding | Hosts pass bytes through untouched and never transliterate, fold case or normalise. The module's FAT layer is byte-ASCII: with `UTF8_NAMES` (bitmap B bit 6) clear — every v18 firmware — a path containing a byte ≥ 0x80 fails `OPEN` with `ERR_OPEN`. Firmware that sets the bit accepts well-formed UTF-8; malformed byte sequences stay refused either way. |
+| Empty path | Rejected by the host (`OPEN`/`INVALID`) with zero bus writes. |
+| Dot segments | `.` and `..` are sent unchanged and are not resolved or normalised by the host; they are not part of the protocol contract, so build absolute paths from the card root. |
+| Invalid components | Hosts validate length and NUL bytes before I²C; other component content is sent unchanged and the module answers `OPEN`/`INVALID` as defined. |
 
 ### 9.2 Two names per entry
 

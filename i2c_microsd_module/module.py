@@ -81,26 +81,21 @@ def _caps_crc16(data):
     return crc
 
 
-_PIN_NAMES_LEGACY = ("PA5", "PB2", "PB3", "PA0", "PA1", "PA4")
-_PIN_NAMES_SIX_PIN = ("PA5", "PA6", "PA7", "PA0", "PA1", "PA4")
+_PIN_NAMES = ("PA5", "PA6", "PA7", "PA0", "PA1", "PA4")
 _PIN_SLOT_INDEX = {
     protocol.MICROSDEXP_PIN_PA5: 0,
-    protocol.MICROSDEXP_PIN_PB2: 1,
-    protocol.MICROSDEXP_PIN_PB3: 2,
+    protocol.MICROSDEXP_PIN_PA6: 1,
+    protocol.MICROSDEXP_PIN_PA7: 2,
     protocol.MICROSDEXP_PIN_PA0: 3,
     protocol.MICROSDEXP_PIN_PA1: 4,
     protocol.MICROSDEXP_PIN_PA4: 5,
 }
-# Pre-extension frames report bytes 23..29 as zero. The pin count selects the
-# known hardware table: six-pin layout or three-pin layout.
-_FALLBACK_PIN_MODES = {
-    6: (0x1F, 0x1D, 0x1D, 0x0D, 0x0F, 0x1F),
-    3: (0x1F, 0x0F, 0x0F, 0x00, 0x00, 0x00),
-}
-# No capability frame at all: keep the historical usable baseline, but reject
-# modes the known hardware never supports (PWM on PA0, analog on PA0/PA1/PB2/
-# PB3). Presence is still read from PIN_MODE_READ.
-_BASELINE_PIN_MODES = (0x1F, 0x0F, 0x0F, 0x0D, 0x0F, 0x1F)
+# Pre-extension frames report bytes 23..29 as zero. A pin count of 6 selects
+# the known six-pin hardware table; other counts report every slot absent.
+_SIX_PIN_MODES = (0x1F, 0x1D, 0x1D, 0x0D, 0x0F, 0x1F)
+# No capability frame at all: scheme 1 and every slot accepts modes 0..4 locally;
+# the module remains the authority on whether it executes the command.
+_BASELINE_PIN_MODES = (0x1F, 0x1F, 0x1F, 0x1F, 0x1F, 0x1F)
 
 
 class Capabilities:
@@ -121,24 +116,19 @@ class Capabilities:
         self.max_open_files = b[20]
         self.current_storage_mode = b[21]
         self.max_file_name = b[22]
-        raw_scheme = b[23]
+        self.pin_name_scheme = 1
         raw_modes = tuple(b[24 + i] & 0x1F for i in range(6))
         self.pin_modes_advertised = any(raw_modes)
         if self.pin_modes_advertised:
-            self.pin_name_scheme = raw_scheme if raw_scheme in (0, 1) else 0
             self.pin_valid_modes = raw_modes
+        elif self.expansion_pin_count == 6:
+            self.pin_valid_modes = _SIX_PIN_MODES
         else:
-            fallback = _FALLBACK_PIN_MODES.get(self.expansion_pin_count)
-            if fallback is None:
-                fallback = (0, 0, 0, 0, 0, 0)
-            self.pin_name_scheme = 1 if self.expansion_pin_count == 6 else 0
-            self.pin_valid_modes = fallback
+            self.pin_valid_modes = (0, 0, 0, 0, 0, 0)
 
     def pin_names(self):
         """Six pin labels in PIN_MODE_READ wire order for this board."""
-        if self.pin_name_scheme == 1:
-            return _PIN_NAMES_SIX_PIN
-        return _PIN_NAMES_LEGACY
+        return _PIN_NAMES
 
     def pin_name(self, pin_id):
         """Pin label for a logical pin ID, or "" when the ID is unknown."""
@@ -272,21 +262,21 @@ _PIN_IDS = (
     protocol.MICROSDEXP_PIN_PA1,
     protocol.MICROSDEXP_PIN_PA4,
     protocol.MICROSDEXP_PIN_PA5,
-    protocol.MICROSDEXP_PIN_PB2,
-    protocol.MICROSDEXP_PIN_PB3,
+    protocol.MICROSDEXP_PIN_PA6,
+    protocol.MICROSDEXP_PIN_PA7,
 )
 _PIN_MODE_CMD = {
     protocol.MICROSDEXP_PIN_PA5: protocol.MICROSDEXP_CMD_PA5_SET_MODE,
-    protocol.MICROSDEXP_PIN_PB2: protocol.MICROSDEXP_CMD_PB2_SET_MODE,
-    protocol.MICROSDEXP_PIN_PB3: protocol.MICROSDEXP_CMD_PB3_SET_MODE,
+    protocol.MICROSDEXP_PIN_PA6: protocol.MICROSDEXP_CMD_PA6_SET_MODE,
+    protocol.MICROSDEXP_PIN_PA7: protocol.MICROSDEXP_CMD_PA7_SET_MODE,
     protocol.MICROSDEXP_PIN_PA0: protocol.MICROSDEXP_CMD_PA0_SET_MODE,
     protocol.MICROSDEXP_PIN_PA1: protocol.MICROSDEXP_CMD_PA1_SET_MODE,
     protocol.MICROSDEXP_PIN_PA4: protocol.MICROSDEXP_CMD_PA4_SET_MODE,
 }
 _PIN_CONTROL_CMD = {
     protocol.MICROSDEXP_PIN_PA5: protocol.MICROSDEXP_CMD_PA5_CONTROL,
-    protocol.MICROSDEXP_PIN_PB2: protocol.MICROSDEXP_CMD_PB2_CONTROL,
-    protocol.MICROSDEXP_PIN_PB3: protocol.MICROSDEXP_CMD_PB3_CONTROL,
+    protocol.MICROSDEXP_PIN_PA6: protocol.MICROSDEXP_CMD_PA6_CONTROL,
+    protocol.MICROSDEXP_PIN_PA7: protocol.MICROSDEXP_CMD_PA7_CONTROL,
     protocol.MICROSDEXP_PIN_PA0: protocol.MICROSDEXP_CMD_PA0_CONTROL,
     protocol.MICROSDEXP_PIN_PA1: protocol.MICROSDEXP_CMD_PA1_CONTROL,
     protocol.MICROSDEXP_PIN_PA4: protocol.MICROSDEXP_CMD_PA4_CONTROL,
@@ -294,8 +284,8 @@ _PIN_CONTROL_CMD = {
 # Wire order of the 6-byte CMD_PIN_MODE_READ (0x1E) answer.
 _PIN_MODE_READ_ORDER = (
     protocol.MICROSDEXP_PIN_PA5,
-    protocol.MICROSDEXP_PIN_PB2,
-    protocol.MICROSDEXP_PIN_PB3,
+    protocol.MICROSDEXP_PIN_PA6,
+    protocol.MICROSDEXP_PIN_PA7,
     protocol.MICROSDEXP_PIN_PA0,
     protocol.MICROSDEXP_PIN_PA1,
     protocol.MICROSDEXP_PIN_PA4,
@@ -310,8 +300,8 @@ _PIN_MODE_LABELS = (
 # Pins the bit-bang engine can drive. Its workspace and profiles are wired for
 # these three only; the other expansion pins have no engine path.
 _BITBANG_PINS = frozenset((
-    protocol.MICROSDEXP_PIN_PA5, protocol.MICROSDEXP_PIN_PB2,
-    protocol.MICROSDEXP_PIN_PB3,
+    protocol.MICROSDEXP_PIN_PA5, protocol.MICROSDEXP_PIN_PA6,
+    protocol.MICROSDEXP_PIN_PA7,
 ))
 _PIN_ABSENT = 0xFF
 
@@ -746,7 +736,7 @@ class I2CmicroSD:
     def _pin_names_tuple(self):
         if self._caps_ok and self._caps is not None:
             return self._caps.pin_names()
-        return _PIN_NAMES_LEGACY
+        return _PIN_NAMES
 
     def _pin_valid_modes_tuple(self):
         if self._caps_ok and self._caps is not None:
@@ -862,6 +852,9 @@ class I2CmicroSD:
         """doneBefore -> 0x01 -> cmd -> wait -> STATUS.result latch."""
         if not self._guard_file_mode():
             return (protocol.MICROSDEXP_ERR_INVALID, 0)
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return (104, 0)   # local refusal: async operation pending
         done_before = self._op_done_before()
         if done_before is None:
             return (102, 0)   # STATUS pre-read failed: no baseline, no submission
@@ -1072,7 +1065,7 @@ class I2CmicroSD:
     def pin_mode(self, pin_id):
         """Current mode of one expansion pin: 0..4, or 0xFF if absent.
 
-        ``pin_id`` uses the logical IDs (PA5=5, PB2=2, PB3=3, PA0=0,
+        ``pin_id`` uses the logical IDs (PA5=5, PA6=2, PA7=3, PA0=0,
         PA1=1, PA4=4). One 0x1E read fetches all six modes; an unknown
         ``pin_id`` or a bad/short frame reports ``INVALID``.
         """
@@ -1092,10 +1085,8 @@ class I2CmicroSD:
         """Map pin names to mode ints (0..4) or None when the pin is absent.
 
         Uses a single CMD_PIN_MODE_READ (0x1E) transaction. Keys are the
-        board labels from CAPABILITIES ``pin_name_scheme``, in wire order:
-        ``PA5, PB2, PB3, PA0, PA1, PA4`` (scheme 0) or ``PA5, PA6, PA7,
-        PA0, PA1, PA4`` (scheme 1). A bad/short frame returns an empty dict
-        with ``INVALID`` set.
+        board labels in wire order: ``PA5, PA6, PA7, PA0, PA1, PA4``.
+        A bad/short frame returns an empty dict with ``INVALID`` set.
         """
         modes = self._pin_mode_bytes()
         if modes is None:
@@ -1559,9 +1550,8 @@ class I2CmicroSD:
     def pwm_write(self, pin, duty):
         """Set PWM duty 0..255 on a pin already in PWM mode.
 
-        The pin must advertise PWM mode in the capability frame. On a six-pin
-        board PA5, PA1 and PA4 have PWM; PA6 and PA7 do not. On a three-pin
-        board PA5 and PB2 have PWM, and PB3 is threshold-only.
+        The pin must advertise PWM mode in the capability frame. PA5, PA1
+        and PA4 have PWM; PA6, PA7 and PA0 do not.
         """
         if (not self.pin_supports_mode(pin, protocol.MICROSDEXP_PIN_MODE_PWM_OUTPUT)
                 or not (0 <= duty <= 255)):
@@ -1571,7 +1561,7 @@ class I2CmicroSD:
         return self._write(bytes([cmd, duty]))
 
     def bitbang_set_mode(self, pin):
-        """Select the bit-bang engine's data pin (PA5 / PB2 / PB3).
+        """Select the bit-bang engine's data pin (PA5 / PA6 / PA7).
 
         This only selects the pin for the engine; it does not set its
         direction -- call :meth:`set_pin_mode` first. A pin the engine cannot
@@ -1998,6 +1988,9 @@ class I2CmicroSD:
         Stream: 'F'/'D' + NUL basename + 4 B size LE; 0xFF terminates.
         Returns a list of DirEntry (capped at max_entries)."""
         if not self._guard_file_mode():
+            return []
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
             return []
         if not self.valid_path(path) or max_entries == 0:
             return []

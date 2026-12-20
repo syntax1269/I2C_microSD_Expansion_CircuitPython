@@ -2,6 +2,35 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.29] - 2026-12-19
+
+### Changed
+
+- **Six-pin layout only.** Removed the retired legacy internal layout from
+  constants, pin tables and fallback handling. `pin_name_scheme` is always `1`
+  with the six-pin PA5, PA6, PA7, PA0, PA1, PA4 names; any other scheme value
+  is normalized to `1`. Zero-mask fallback uses six-pin masks for pin count 6
+  and reports every slot absent for any other count. A missing or invalid
+  capability frame uses scheme `1` with permissive mask `0x1F`.
+- Clarified that expansion pins are 3.3 V logic and not 5 V tolerant.
+
+## [1.0.28] - 2026-12-18
+
+### Fixed
+
+- **Pin fallback corners follow the protocol reference.** Without a
+  CAPABILITIES frame every pin allows modes 0..4 locally (permissive baseline
+  masks `1F`); a zero-mask pre-extension frame with a pin count other than 6
+  reports every pin absent.
+
+## [1.0.27] - 2026-12-18
+
+### Fixed
+
+- Legacy queries (`exists`, `is_directory`, `file_size`, `list_dir`) refuse
+  locally with `INVALID` while an async operation is pending; they no longer
+  interleave a command with the pending operation.
+
 ## [1.0.26] - 2026-12-18
 
 ### Fixed
@@ -104,10 +133,10 @@ All notable changes to the CircuitPython host library are documented here.
 - **Per-pin capability data.** `Capabilities` now parses byte 23
   (`pin_name_scheme`) and bytes 24..29 (`pin_valid_modes[]`) from the
   capability frame. `pin_names()`, `pin_name()`, `pin_mode_mask()` and
-  `pin_supports_mode()` resolve the board's pin labels and valid modes. A
-  six-pin board reports the labels PA5, PA6, PA7, PA0, PA1, PA4; a three-pin
-  board reports PA5, PB2, PB3, PA0, PA1, PA4. Pre-extension frames that leave
-  bytes 23..29 zero use the documented fallback by pin count.
+  `pin_supports_mode()` resolve the board's pin labels and valid modes. The
+  six-pin layout reports the labels PA5, PA6, PA7, PA0, PA1, PA4.
+  Pre-extension frames that leave bytes 23..29 zero use the documented
+  fallback by pin count.
 
 ### Changed
 
@@ -137,8 +166,8 @@ All notable changes to the CircuitPython host library are documented here.
 - **`format()` and `begin_format()` reject an invalid mode.** A negative value
   passed the old `mode > 1` check and reached the wire as `255`; only `0`
   (auto) and `1` (force FAT) are accepted now.
-- **`bitbang_set_mode()` accepts only the pins the engine drives** (PA5, PB2,
-  PB3). Any other pin is refused with `INVALID` and no bus traffic.
+- **`bitbang_set_mode()` accepts only the pins the engine drives** (PA5, PA6,
+  PA7). Any other pin is refused with `INVALID` and no bus traffic.
 - **`bitbang_clear()` and `reboot()` return a result.** Both answer `True` on
   ACK and `False` on NACK; `reboot()` also releases the host file state,
   because the reset closes whatever the module had open.
@@ -330,7 +359,7 @@ All notable changes to the CircuitPython host library are documented here.
   atomically (no `close()` needed). Streaming API is unchanged.
 - **`pwm_write(pin, duty)`** — raw duty `0..255` for a pin already in
   `MICROSDEXP_PIN_MODE_PWM_OUTPUT`. `write_pin()` now passes its value through
-  unchanged instead of coercing it to `0/1`. PA0 is rejected; PB3 is
+  unchanged instead of coercing it to `0/1`. PA0 is rejected; PA7 is
   threshold-only. New `examples/pwm_fade.py`.
 
 - New wire commands in `protocol`: `MICROSDEXP_CMD_MODULE_CLOCK` (`0x1B`),
@@ -389,7 +418,7 @@ All notable changes to the CircuitPython host library are documented here.
 ### Added (expansion pins)
 
 - Pin IDs `MICROSDEXP_PIN_PA0` (0), `PA1` (1), `PA4` (4) and reserved `PF7` (7)
-  join PA5/PB2/PB3; `set_pin_mode` / `write_pin` dispatch to commands
+  join PA5/PA6/PA7; `set_pin_mode` / `write_pin` dispatch to commands
   `0x32`–`0x38`. New `adc_pin(pin)` reads PA5 or PA4 (`adc_pa5()` wraps it).
 
 ### Added

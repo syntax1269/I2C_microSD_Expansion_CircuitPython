@@ -15,7 +15,7 @@ Why the module plays the pattern
 
 Wiring
     * sensor (or potentiometer) -> PA5, if you want a real threshold,
-    * LED + 330 ohm -> ID 2 (PB2 or PA6, depending on layout) and GND,
+    * LED + 330 ohm -> ID 2 (PA6 or PA6, depending on layout) and GND,
       or a scope probe on that pin.
 
 What you need
@@ -39,7 +39,7 @@ THRESHOLD = 3000        # 12-bit ADC counts; adjust to your sensor
 RUN_S = 30.0
 SAMPLE_S = 0.5
 STROBE_S = 0.31         # script length (300 ms) + slack
-ALERT_PIN = protocol.MICROSDEXP_PIN_PB2
+ALERT_PIN = protocol.MICROSDEXP_PIN_PA6
 PATH = "ALERT.CSV"
 
 # 3 x (50 ms high, 50 ms low).

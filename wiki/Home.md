@@ -17,7 +17,7 @@ rather write your own driver.
 | Write my own I²C driver | [Direct I²C Guide](Direct-I2C-Guide.md) |
 | Raw file read/write | [File Operations](File-Operations.md) |
 | Completion / polling | [Status and Polling](Status-and-Polling.md) |
-| PA5 / PB2 / PB3 or PA5 / PA6 / PA7 | [Expansion Pins](Expansion-Pins.md) |
+| PA5 / PA6 / PA7 or PA5 / PA6 / PA7 | [Expansion Pins](Expansion-Pins.md) |
 | WS2812B / scripts | [Bit-Bang Engine](Bit-Bang-Engine.md) |
 | Decode an error | [Error Codes](Error-Codes.md) |
 

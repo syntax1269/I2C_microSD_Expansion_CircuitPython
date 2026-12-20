@@ -31,32 +31,32 @@ from i2c_microsd_module import protocol
 
 _PIN_SLOTS = {
     protocol.MICROSDEXP_PIN_PA5: 0,
-    protocol.MICROSDEXP_PIN_PB2: 1,
-    protocol.MICROSDEXP_PIN_PB3: 2,
+    protocol.MICROSDEXP_PIN_PA6: 1,
+    protocol.MICROSDEXP_PIN_PA7: 2,
     protocol.MICROSDEXP_PIN_PA0: 3,
     protocol.MICROSDEXP_PIN_PA1: 4,
     protocol.MICROSDEXP_PIN_PA4: 5,
 }
 _DEFAULT_PIN_MASKS = {
     protocol.MICROSDEXP_PIN_PA5: 0x1F,
-    protocol.MICROSDEXP_PIN_PB2: 0x0F,
-    protocol.MICROSDEXP_PIN_PB3: 0x0F,
-    protocol.MICROSDEXP_PIN_PA0: 0x0D,
-    protocol.MICROSDEXP_PIN_PA1: 0x0F,
+    protocol.MICROSDEXP_PIN_PA6: 0x1F,
+    protocol.MICROSDEXP_PIN_PA7: 0x1F,
+    protocol.MICROSDEXP_PIN_PA0: 0x1F,
+    protocol.MICROSDEXP_PIN_PA1: 0x1F,
     protocol.MICROSDEXP_PIN_PA4: 0x1F,
 }
 _MODE_CMD_PIN = {
     protocol.MICROSDEXP_CMD_PA5_SET_MODE: protocol.MICROSDEXP_PIN_PA5,
-    protocol.MICROSDEXP_CMD_PB2_SET_MODE: protocol.MICROSDEXP_PIN_PB2,
-    protocol.MICROSDEXP_CMD_PB3_SET_MODE: protocol.MICROSDEXP_PIN_PB3,
+    protocol.MICROSDEXP_CMD_PA6_SET_MODE: protocol.MICROSDEXP_PIN_PA6,
+    protocol.MICROSDEXP_CMD_PA7_SET_MODE: protocol.MICROSDEXP_PIN_PA7,
     protocol.MICROSDEXP_CMD_PA0_SET_MODE: protocol.MICROSDEXP_PIN_PA0,
     protocol.MICROSDEXP_CMD_PA1_SET_MODE: protocol.MICROSDEXP_PIN_PA1,
     protocol.MICROSDEXP_CMD_PA4_SET_MODE: protocol.MICROSDEXP_PIN_PA4,
 }
 _PIN_MODE_ATTR = {
     protocol.MICROSDEXP_PIN_PA5: "_pa5_mode",
-    protocol.MICROSDEXP_PIN_PB2: "_pb2_mode",
-    protocol.MICROSDEXP_PIN_PB3: "_pb3_mode",
+    protocol.MICROSDEXP_PIN_PA6: "_pa6_mode",
+    protocol.MICROSDEXP_PIN_PA7: "_pa7_mode",
     protocol.MICROSDEXP_PIN_PA0: "_pa0_mode",
     protocol.MICROSDEXP_PIN_PA1: "_pa1_mode",
     protocol.MICROSDEXP_PIN_PA4: "_pa4_mode",
@@ -103,8 +103,8 @@ class MockI2CDevice:
         self.nack_read_cmds = []
         # CMD_PIN_MODE_READ / 0x1E wire order; 0xFF = pin absent on this board.
         self._pa5_mode = 0
-        self._pb2_mode = 0
-        self._pb3_mode = 0
+        self._pa6_mode = 0
+        self._pa7_mode = 0
         self._pa0_mode = 0xFF
         self._pa1_mode = 0xFF
         self._pa4_mode = 0xFF
@@ -116,6 +116,9 @@ class MockI2CDevice:
         self._bb_ws = bytearray(protocol.BITBANG_WORKSPACE_SIZE)
         self._bb_len = 0
         self._bb_profile = 0
+        self.hold_ops = False
+        self._held = None
+        self.transactions = 0
 
     # ---- lock ----
     def __enter__(self):
@@ -132,11 +135,21 @@ class MockI2CDevice:
         return p
 
     def _bump(self, result=None):
+        if self.hold_ops:
+            self._held = result
+            self._error = protocol.MICROSDEXP_ERR_NONE
+            return
         self._error = protocol.MICROSDEXP_ERR_NONE
         self._op_done = (self._op_done + 1) & 0xFF
         if result is not None:
             self._pending_result = result
             self._committed = result
+
+    def release_held(self):
+        self.hold_ops = False
+        held = self._held
+        self._held = None
+        self._bump(held)
 
     def _status_bytes(self):
         tx_avail = 0
@@ -180,6 +193,7 @@ class MockI2CDevice:
 
     # ---- writes (STOP) ----
     def write(self, payload, start=0, end=None):
+        self.transactions += 1
         if end is None:
             end = len(payload)
         if not payload:
@@ -203,12 +217,12 @@ class MockI2CDevice:
                 raise OSError(3, "NACK mode")
             setattr(self, _PIN_MODE_ATTR[pin], value)
             return
-        if cmd in (protocol.MICROSDEXP_CMD_PA5_CONTROL, protocol.MICROSDEXP_CMD_PB2_CONTROL,
-                   protocol.MICROSDEXP_CMD_PB3_CONTROL, protocol.MICROSDEXP_CMD_PA0_CONTROL,
+        if cmd in (protocol.MICROSDEXP_CMD_PA5_CONTROL, protocol.MICROSDEXP_CMD_PA6_CONTROL,
+                   protocol.MICROSDEXP_CMD_PA7_CONTROL, protocol.MICROSDEXP_CMD_PA0_CONTROL,
                    protocol.MICROSDEXP_CMD_PA1_CONTROL, protocol.MICROSDEXP_CMD_PA4_CONTROL):
             mode = {protocol.MICROSDEXP_CMD_PA5_CONTROL: getattr(self, "_pa5_mode", 0),
-                    protocol.MICROSDEXP_CMD_PB2_CONTROL: getattr(self, "_pb2_mode", 0),
-                    protocol.MICROSDEXP_CMD_PB3_CONTROL: getattr(self, "_pb3_mode", 0),
+                    protocol.MICROSDEXP_CMD_PA6_CONTROL: getattr(self, "_pa6_mode", 0),
+                    protocol.MICROSDEXP_CMD_PA7_CONTROL: getattr(self, "_pa7_mode", 0),
                     protocol.MICROSDEXP_CMD_PA0_CONTROL: getattr(self, "_pa0_mode", 0),
                     protocol.MICROSDEXP_CMD_PA1_CONTROL: getattr(self, "_pa1_mode", 0),
                     protocol.MICROSDEXP_CMD_PA4_CONTROL: getattr(self, "_pa4_mode", 0)}[cmd]
@@ -487,6 +501,7 @@ class MockI2CDevice:
 
     # ---- reads (repeated START) ----
     def write_then_readinto(self, out_buffer, in_buffer, out_start=0, out_end=None, in_start=0, in_end=None):
+        self.transactions += 1
         if out_end is None:
             out_end = len(out_buffer)
         if in_end is None:
@@ -508,7 +523,7 @@ class MockI2CDevice:
         elif cmd == protocol.MICROSDEXP_CMD_PIN_MODE_READ:
             data = bytes(
                 (getattr(self, name, 0xFF) & 0xFF)
-                for name in ("_pa5_mode", "_pb2_mode", "_pb3_mode",
+                for name in ("_pa5_mode", "_pa6_mode", "_pa7_mode",
                              "_pa0_mode", "_pa1_mode", "_pa4_mode")
             )
         elif cmd == protocol.MICROSDEXP_CMD_VOLUME_NAME:
@@ -519,7 +534,7 @@ class MockI2CDevice:
             data = bytes([0x78, 0x56, 0x00])  # deterministic 0x5678
         elif cmd == protocol.MICROSDEXP_CMD_ADC_READ_PA5:
             data = bytes([0x34, 0x12, 0x00])
-        elif cmd == protocol.MICROSDEXP_CMD_ADC_READ_PB3:
+        elif cmd == protocol.MICROSDEXP_CMD_ADC_READ_PA7:
             data = b"\xff"
         elif cmd == protocol.MICROSDEXP_CMD_CARD_PRESENT:
             data = b"\x00" if not getattr(self, "_card_present", True) else b"\x01"

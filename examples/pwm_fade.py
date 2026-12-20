@@ -10,10 +10,8 @@ board keeps every GPIO for its own work. Two calls do it:
     pwm_write(pin, duty)                               0 = off, 255 = full
 
 Pin capability
-    * Six-pin layout: PA5, PA1 and PA4 produce true PWM; PA6 and PA7 reject
-      PWM mode; PA0 is digital-only.
-    * Three-pin layout: PA5 and PB2 produce true PWM; PB3 accepts PWM mode
-      but behaves as a threshold output (0..127 low, 128..255 high).
+    * PA5, PA1 and PA4 produce true PWM.
+    * PA6 and PA7 reject PWM mode; PA0 is digital-only.
 
 Wiring
     LED anode -> 330 ohm -> the expansion pin, LED cathode -> GND.
@@ -31,7 +29,7 @@ import busio
 
 from i2c_microsd_module import I2CmicroSD, protocol
 
-PIN = protocol.MICROSDEXP_PIN_PA5   # PA1/PA4 or PB2 also support PWM
+PIN = protocol.MICROSDEXP_PIN_PA5   # PA1/PA4 or PA6 also support PWM
 STEP_MS = 0.02                      # 20 ms per duty step
 
 i2c = busio.I2C(board.SCL, board.SDA, frequency=400000)  # edit pins if needed

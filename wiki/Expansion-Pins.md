@@ -1,54 +1,53 @@
 # Expansion Pins Over Raw I²C
 
-Besides storage, the module exposes spare pins. The board layout decides which
-pins are present and which modes each pin accepts. You can drive them as digital
+Besides storage, the module exposes six spare pins: PA5, PA6, PA7, PA0, PA1 and
+PA4. They are direct 3.3 V MCU pins and are **not 5 V tolerant**; the absolute
+maximum is VDD + 0.3 V (3.6 V at VDD = 3.3 V). You can drive them as digital
 outputs, PWM outputs or inputs, sample PA5/PA4 with the ADC, and persist their
 configuration to EEPROM. This page gives the raw commands; the host library
 wraps them as `set_pin_mode()` / `write_pin()` / `pwm_write()`.
 
-## Pin layouts
+## Pin layout
 
-| Layout | Pins (wire slots 0..5) |
-|---|---|
-| Three-pin | PA5, PB2, PB3 |
-| Six-pin | PA5, PA6, PA7, PA0, PA1, PA4 |
+| Pins (wire slots 0..5) |
+|---|
+| PA5, PA6, PA7, PA0, PA1, PA4 |
 
-Logical pin IDs are `PA5 = 5`, ID `2 = 2`, ID `3 = 3`, `PA0 = 0`, `PA1 = 1`
-and `PA4 = 4`. ID `7` is reserved. The names of IDs `2` and `3` depend on the
-layout: **PB2** and **PB3** on the three-pin board, **PA6** and **PA7** on the
-six-pin board. `PB2_SET_MODE` and `PB3_SET_MODE` are the legacy command names
-for IDs `2` and `3`; on a six-pin board they address PA6 and PA7.
+Logical pin IDs are 0=PA0, 1=PA1, 2=PA6, 3=PA7, 4=PA4, 5=PA5. ID `7` is
+reserved. `PA6_SET_MODE` and `PA7_SET_MODE` are the command names for IDs `2`
+and `3` (PA6 and PA7). `pin_name_scheme` is always `1`; any other value is
+normalized to `1`.
 
 ## Valid modes per pin
 
-| Logical ID | Three-pin pin | Six-pin pin | Digital out | PWM | Digital in | Pull-up | Analog input | ADC read |
-|---|---|---|---|---|---|---|---|---|
-| `5` | PA5 | PA5 | yes | yes | yes | yes | yes | yes (`0x18`) |
-| `2` | PB2 | PA6 | yes | three-pin only | yes | yes | six-pin only | no |
-| `3` | PB3 | PA7 | yes | three-pin only* | yes | yes | six-pin only | no |
-| `0` | absent | PA0 | yes | **no** | yes | yes | **no** | no |
-| `1` | absent | PA1 | yes | yes | yes | yes | **no** | no |
-| `4` | absent | PA4 | yes | yes | yes | yes | yes | yes (`0x34`) |
+| Logical ID | Pin | Digital out | PWM | Digital in | Pull-up | Analog input | ADC read |
+|---|---|---|---|---|---|---|---|
+| `5` | PA5 | yes | yes | yes | yes | yes | yes (`0x18`) |
+| `2` | PA6 | yes | **no** | yes | yes | yes | no |
+| `3` | PA7 | yes | **no** | yes | yes | yes | no |
+| `0` | PA0 | yes | **no** | yes | yes | **no** | no |
+| `1` | PA1 | yes | yes | yes | yes | **no** | no |
+| `4` | PA4 | yes | yes | yes | yes | yes | yes (`0x34`) |
 
-\* On the three-pin layout PB3 mode `1` is a threshold output, not true timer
-PWM: duty `0..127` drives LOW and `128..255` drives HIGH. Use PA5 or PB2 for
-real PWM there. On the six-pin layout PA6 and PA7 reject PWM mode `1` and
-accept analog-input mode `4`; there is no ADC read command for them in this
-protocol.
+PA6 and PA7 reject PWM mode `1` and accept analog-input mode `4`; there is no
+ADC read command for them in this protocol. PA0 is digital only.
 
 The capability frame (`CAPABILITIES 0x45`) reports `pin_name_scheme` in byte
-`23` and six `pin_valid_modes[]` bitmasks in bytes `24`–`29`, in the same wire
-order as `PIN_MODE_READ`. Bit `m` (0..4) means mode `m` is valid; a zero mask
-means the pin is absent. The host library reads those bytes and validates modes
-before sending a command.
+`23` (always `1`) and six `pin_valid_modes[]` bitmasks in bytes `24`–`29`, in
+the same wire order as `PIN_MODE_READ` (PA5, PA6, PA7, PA0, PA1, PA4). Bit `m`
+(0..4) means mode `m` is valid; a zero mask means the pin is absent. Any
+non-zero mask block is authoritative for all six slots; a zero-mask block with
+six pins uses `1F 1D 1D 0D 0F 1F`, any other count reports everything absent,
+and a missing or invalid frame uses scheme `1` with all masks `1F`. The host
+library reads those bytes and validates modes before sending a command.
 
 ## 1. Set a pin's mode
 
 | Cmd | Name | Payload |
 |---|---|---|
 | `0x10` | `PA5_SET_MODE` | 1 byte mode |
-| `0x12` | `PB2_SET_MODE` (ID 2: PB2 or PA6) | 1 byte mode |
-| `0x14` | `PB3_SET_MODE` (ID 3: PB3 or PA7) | 1 byte mode |
+| `0x12` | `PA6_SET_MODE` (ID 2: PA6) | 1 byte mode |
+| `0x14` | `PA7_SET_MODE` (ID 3: PA7) | 1 byte mode |
 | `0x32` | `PA0_SET_MODE` | 1 byte mode |
 | `0x35` | `PA1_SET_MODE` | 1 byte mode |
 | `0x37` | `PA4_SET_MODE` | 1 byte mode |
@@ -59,7 +58,7 @@ module and rejected locally by the library.
 
 ```
 W [0x10, 0x00]        # PA5 digital output
-W [0x12, 0x00]        # ID 2 (PB2 or PA6) digital output
+W [0x12, 0x00]        # ID 2 (PA6) digital output
 ```
 
 Key behaviors:
@@ -75,8 +74,8 @@ Key behaviors:
 | Cmd | Name | Payload |
 |---|---|---|
 | `0x11` | `PA5_CONTROL` | mode-dependent value |
-| `0x13` | `PB2_CONTROL` (ID 2) | mode-dependent value |
-| `0x15` | `PB3_CONTROL` (ID 3) | mode-dependent value |
+| `0x13` | `PA6_CONTROL` (ID 2) | mode-dependent value |
+| `0x15` | `PA7_CONTROL` (ID 3) | mode-dependent value |
 | `0x33` | `PA0_CONTROL` | level (digital only) |
 | `0x36` | `PA1_CONTROL` | level or PWM duty |
 | `0x38` | `PA4_CONTROL` | level or PWM duty |
@@ -101,8 +100,8 @@ W [0x36, 0x80]        # PA1 = 128/255 duty (~50%)
 | Bit | Logical ID | Pin name |
 |---|---|---|
 | 0 | `5` | PA5 |
-| 1 | `2` | PB2 (three-pin) / PA6 (six-pin) |
-| 2 | `3` | PB3 (three-pin) / PA7 (six-pin) |
+| 1 | `2` | PA6 |
+| 2 | `3` | PA7 |
 | 3 | `4` | PA4 |
 | 4 | `0` | PA0 |
 | 5 | `1` | PA1 |
@@ -113,18 +112,18 @@ R [0x1C] -> mask         # e.g. 0b001 = PA5 high
 
 ## 4. Analog input
 
-`R [0x18] -> 2 bytes` returns the 12-bit ADC word from PA5. The six-pin board
-adds `R [0x34] -> 2 bytes` for PA4. The ADC uses an internal `1.024 V`
+`R [0x18] -> 2 bytes` returns the 12-bit ADC word from PA5. `R [0x34] -> 2
+bytes` returns PA4. The ADC uses an internal `1.024 V`
 reference, roughly `1 mV` per LSB. An unavailable channel is reported as
 `0xFFFF`.
 
 ```
 R [0x18] -> adc_word (LE)         # PA5, 0..4095, or 0xFFFF if unavailable
-R [0x34] -> adc_word (LE)         # PA4, six-pin board only
+R [0x34] -> adc_word (LE)         # PA4
 ```
 
 PA6 and PA7 accept analog-input mode `4`, but this protocol has no ADC read
-command for them. `R [0x19]` (legacy `ADC_READ_PB3`) always returns `0xFF`.
+command for them. `R [0x19]` (legacy `ADC_READ_PA7`) always returns `0xFF`.
 
 ## 5. Temperature
 
@@ -168,7 +167,7 @@ module — all six addresses are discoverable by the driver.
 ## 8. Blinking a pin from raw commands
 
 ```
-W [0x14, 0x00]        # ID 3 (PB3 or PA7) = output
+W [0x14, 0x00]        # ID 3 (PA7) = output
 loop:
     W [0x15, 0x01]    # ID 3 high
     delay(200)
