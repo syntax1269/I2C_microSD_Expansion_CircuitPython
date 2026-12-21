@@ -416,6 +416,17 @@ def test_capability_malformed_and_reserved():
     assert not caps.features_b & (1 << 4)
     assert not b.pin_supports_mode(protocol.MICROSDEXP_PIN_PA6, 1)
 
+    # Non-zero masks win over pin count; any scheme byte normalizes to 1.
+    edge_masks = (0x1F, 0x1D, 0x0F, 0x07, 0x03, 0x01)
+    dev = MockI2CDevice()
+    dev._caps_frame = build_caps_frame(2, 7, edge_masks)
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    edge_caps = b.capabilities()
+    assert edge_caps is not None
+    assert edge_caps.pin_name_scheme == 1
+    assert edge_caps.pin_valid_modes == edge_masks
+
     # Absent optional bit refuses raw access locally, with no bus write.
     dev = MockI2CDevice()
     dev._caps_frame = build_caps_frame(
@@ -1989,11 +2000,52 @@ def test_capability_missing_frame_baseline():
     print("test_capability_missing_frame_baseline PASS")
 
 
+def test_sync_preserves_card_error():
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_write("/SYNCERR.TXT")
+    assert b.write(b"data") == 4
+    target = b._base_written + b._written
+    assert target > 0
+    dev._state = protocol.MICROSDEXP_ST_ERROR
+    dev._pending_result = target - 1
+    assert b.sync() is False
+    assert b.last_error == MicroSDExpError.CARD_ERR
+    print("test_sync_preserves_card_error PASS")
+
+
+def test_wait_helpers_ignore_reboot():
+    b = make_microSDexp()
+    assert b.begin()
+
+    class _St:
+        def __init__(self, done, state=protocol.MICROSDEXP_ST_COMPLETE, error=0):
+            self.op_done = done
+            self.state = state
+            self.error = error
+
+    state = [_St(0, protocol.MICROSDEXP_ST_IDLE)]
+    b.read_status = lambda: state[0]
+    assert b.wait_for_op_complete(41, timeout_ms=5, scale=False) == -1
+    assert b.last_error == MicroSDExpError.TIMEOUT
+    assert b._wait_raw_op(41, timeout_ms=5) == -1
+    state[0] = _St(42)
+    assert b.wait_for_op_complete(41, timeout_ms=50, scale=False) == 0
+    assert b.last_error == MicroSDExpError.OK
+    state[0] = _St(42, protocol.MICROSDEXP_ST_TX_READY)
+    assert b._wait_raw_op(41, timeout_ms=50) == 0
+    print("test_wait_helpers_ignore_reboot PASS")
+
+
 def test_pending_async_refuses_legacy_queries():
     """While an async op is pending, legacy queries refuse locally."""
     dev = MockI2CDevice()
     dev._caps_frame = build_caps_frame(
-        6, 1, SIX_PIN_MASKS, features_a=protocol.MICROSDEXP_CAP_SEEK)
+        6, 1, SIX_PIN_MASKS,
+        features_a=(protocol.MICROSDEXP_CAP_SEEK
+                    | protocol.MICROSDEXP_CAP_BLOCK_MODE),
+        features_b=protocol.MICROSDEXP_CAPB_BLOCK_MODE_PERSIST)
     dev._seed_file("PRE.TXT", b"x")
     b = I2CmicroSD(dev, scl_hz=400000)
     assert b.begin()
@@ -2012,6 +2064,17 @@ def test_pending_async_refuses_legacy_queries():
     assert b.last_error == MicroSDExpError.INVALID
     assert b.list_dir("/") == []
     assert b.last_error == MicroSDExpError.INVALID
+    for call in (
+        lambda: b.open_write("OTHER.TXT"),
+        lambda: b.open_read("OTHER.TXT"),
+        lambda: b.open_read_write("OTHER.TXT"),
+        lambda: b.seek(0),
+        lambda: b.format(0),
+        lambda: b.set_block_mode(0),
+        lambda: b.close(),
+    ):
+        assert call() is False
+        assert b.last_error == MicroSDExpError.INVALID
     assert dev.transactions == before, "a refused query touched the bus"
     assert b._async_pending
     dev.release_held()
@@ -2106,6 +2169,11 @@ def test_scenario_reboot_pending():
     """reboot-pending: reboot and abandoned async state clear pending work and caps."""
     test_async_abandonment_recovers()
     test_reboot_invalidates_capability_cache()
+
+
+def test_scenario_pending_query_refusal():
+    """pending-query-refusal: pending async op refuses queries and sync file calls."""
+    test_pending_async_refuses_legacy_queries()
 
 
 def test_scenario_mode_switch():
@@ -2239,6 +2307,8 @@ if __name__ == "__main__":
     test_blockdev()
     test_pending_async_refuses_legacy_queries()
     test_capability_missing_frame_baseline()
+    test_sync_preserves_card_error()
+    test_wait_helpers_ignore_reboot()
     test_scenario_status_failed_short()
     test_scenario_nack_during_write()
     test_scenario_interrupted_append()
@@ -2247,6 +2317,7 @@ if __name__ == "__main__":
     test_scenario_mixed_read_write()
     test_scenario_capability_reserved()
     test_scenario_reboot_pending()
+    test_scenario_pending_query_refusal()
     test_scenario_mode_switch()
     test_scenario_multiple_addresses()
     test_scenario_timeout_retry()

@@ -141,6 +141,11 @@ class MockI2CDevice:
             return
         self._error = protocol.MICROSDEXP_ERR_NONE
         self._op_done = (self._op_done + 1) & 0xFF
+        if self._state not in (
+            protocol.MICROSDEXP_ST_TX_READY,
+            protocol.MICROSDEXP_ST_ERROR,
+        ):
+            self._state = protocol.MICROSDEXP_ST_COMPLETE
         if result is not None:
             self._pending_result = result
             self._committed = result
@@ -383,12 +388,8 @@ class MockI2CDevice:
                 self._bump(len(self._files.get(p, bytearray())))
             elif cmd == protocol.MICROSDEXP_CMD_IS_DIRECTORY:
                 self._bump(1 if (p == "" or ("/" + p) in self._dirs) else 0)
-                self._state = protocol.MICROSDEXP_ST_IDLE
             elif cmd == protocol.MICROSDEXP_CMD_FILE_EXISTS:
                 self._bump(1 if p in self._files or ("/" + p) in self._dirs else 0)
-                if p not in self._files and self._filename != "/":
-                    # keep result sticky, state idle
-                    self._state = protocol.MICROSDEXP_ST_IDLE
             elif cmd == protocol.MICROSDEXP_CMD_MAKE_DIR:
                 if p and p not in self._files:
                     self._dirs.add("/" + p)

@@ -572,8 +572,10 @@ Each `pin_valid_modes[i]` byte is a bitmask of the modes that pin accepts in
 | 4 | `4` = analog input |
 
 Bits 5–7 are reserved and read `0`; hosts ignore them. A mask of `0x00` means
-the slot is absent or has no advertised mode. Slots at or above
-`expansion_pin_count` are absent and report `0x00`. A host can therefore check
+the slot is absent or has no advertised mode. A conforming module reports
+`0x00` for slots at or above its own `expansion_pin_count`; when a frame
+advertises a non-zero mask in any slot, the host keeps every advertised mask
+and does not re-zero slots above the count. A host can therefore check
 whether a pin exists and whether a mode is valid before it sends traffic:
 `(pin_valid_modes[slot] & (1 << mode)) != 0`.
 
@@ -603,8 +605,12 @@ uses the fallback for the frame's `expansion_pin_count`:
 This keeps older firmware usable, including v19.9.50, whose pin table matches
 the six-pin row. For any other `expansion_pin_count`, every slot is absent and
 the host refuses pin-mode and PWM calls locally. When a frame advertises a
-non-zero mask, the frame is authoritative for those slots and the fallback is
-not used; slots at or above `expansion_pin_count` remain absent.
+non-zero mask in any slot, the frame is authoritative for all six slots,
+regardless of `expansion_pin_count`: the fallback is not used and every slot
+keeps its advertised mask. A conforming module reports `0x00` for slots at or
+above its own `expansion_pin_count`; the host does not re-zero them. A host
+always stores `pin_name_scheme = 1`; any other scheme byte in the frame is
+normalized to `1`.
 
 **No capability frame.** When `CAPABILITIES` is not implemented (NACK) or the
 frame is discarded as invalid, a host assumes the baseline command set and uses

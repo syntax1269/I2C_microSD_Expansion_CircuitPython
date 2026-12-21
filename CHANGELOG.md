@@ -2,6 +2,16 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.30] - 2026-12-21
+
+### Fixed
+
+- `sync()` preserves a card error reported by `wait_for_committed()` instead of
+  replacing it with `TIMEOUT`.
+- Operation waits require a completion state (`TX_READY`, `COMPLETE` or
+  `ERROR`) before treating an `opDone` change as completion, so a module reset
+  is not reported as success.
+
 ## [1.0.29] - 2026-12-19
 
 ### Changed

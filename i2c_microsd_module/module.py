@@ -33,6 +33,12 @@ OP_CLOSE = 3
 OP_FORMAT = 4
 OP_QUERY = 5
 
+_OP_DONE_STATES = (
+    protocol.MICROSDEXP_ST_TX_READY,
+    protocol.MICROSDEXP_ST_COMPLETE,
+    protocol.MICROSDEXP_ST_ERROR,
+)
+
 
 class AsyncOp:
     """Token returned by a begin_*() call; pass to poll_op().
@@ -575,7 +581,7 @@ class I2CmicroSD:
             if st is None:
                 time.sleep(self._poll_ms / 1000.0)
                 continue
-            if st.op_done != done_before:
+            if st.op_done != done_before and st.state in _OP_DONE_STATES:
                 self._last_error = MicroSDExpError.OK
                 return st.error
             time.sleep(self._poll_ms / 1000.0)
@@ -1781,7 +1787,7 @@ class I2CmicroSD:
             if st is None:
                 time.sleep(self._poll_ms / 1000.0)
                 continue
-            if st.op_done != done_before:
+            if st.op_done != done_before and st.state in _OP_DONE_STATES:
                 return st.error if st.error else 0
             if st.state == protocol.MICROSDEXP_ST_ERROR:
                 return st.error if st.error else protocol.MICROSDEXP_ERR_INVALID
@@ -2524,7 +2530,10 @@ class I2CmicroSD:
             return True
         target = self._base_written + self._written
         ok = self.wait_for_committed(target)
-        self._last_error = MicroSDExpError.OK if ok else MicroSDExpError.TIMEOUT
+        if ok:
+            self._last_error = MicroSDExpError.OK
+        elif self._last_error == MicroSDExpError.OK:
+            self._last_error = MicroSDExpError.TIMEOUT
         return ok
 
     def close(self):
