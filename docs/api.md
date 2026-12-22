@@ -50,7 +50,7 @@ only to override hosts whose bus cannot report its frequency.
 | `write(data)` / `read(n)` | Stream bytes (also on the module for compatibility) |
 | `seek(offset, origin=0)` | Set the cursor (origin `0` = start only); read handles may seek past EOF |
 | `tell()` / `position()` | Query the module cursor / cached cursor (refreshed after 5 s idle) |
-| `sync()` | Wait until written bytes are committed |
+| `sync()` | Wait until written bytes are committed without closing; with zero bytes written and a latched error it returns `True` without polling and keeps the error |
 | `close()` | Flush + close + wait for commit |
 
 ### Directories
@@ -60,6 +60,14 @@ only to override hosts whose bus cannot report its frequency.
 `file_size64_checked(path)` → `(ok, size)` and `file_size64(path)` → size use
 `FILE_SIZE64` (`0x3F`) for 64-bit sizes; `file_size()` (`0x05`) is the
 deprecated 32-bit query.
+
+While a writable streaming handle is open (`open_write` or `open_read_write`,
+before any read takes over the handle), `exists`, `is_directory`, `file_size`
+and `file_size64` refuse locally with `INVALID` and no I²C traffic so they
+cannot replace the commit counter in `STATUS.result`. Read-only and append
+handles may query; queries leave the file cursor and read stream intact.
+While an async operation is pending, `sync()` returns `False` with `INVALID`
+and sends no transaction. `close()` always performs the close barrier.
 
 ### One-shot file helpers
 
@@ -121,6 +129,27 @@ exFAT above 32 GiB; mode `2` needs a card of at least 512 MiB. `begin_format()`
 accepts the same three modes.
 
 ### VFS facade and raw block mode
+
+#### VFS support table
+
+| Operation | Contract |
+|---|---|
+| `mount(readonly=False, mkfs=False)` | `mkfs=True` raises `ENOTSUP`; open file raises `EMFILE`; raw mode raises `EINVAL`. |
+| `umount()` | Closes an open facade handle and releases the guard. |
+| `open(path, mode)` | Modes `r/rb/w/wb/a/ab`; other modes `EINVAL`; read-only write `EROFS`; second open `EMFILE`; raw mode `EINVAL`. |
+| `ilistdir`, `listdir`, `stat`, `statvfs` | Supported; raw mode raises `EINVAL`; missing path raises `ENOENT`; unmounted card `EIO`. |
+| `mkdir`, `remove`, `rmdir` | Supported; raw mode raises `EINVAL`. |
+| `rename` | Raises `ENOTSUP`. |
+| `sync` | Supported; failed driver sync raises `EIO`; raw mode `EINVAL`. |
+| `ioctl(1/2/3)` | Mode check/unmount/sync; all other ops raise `ENOTSUP`. |
+| File handle | `read`, `readinto`, `write`, `flush`, `close`, context manager; one open file at a time. |
+
+Exception mapping: `ENOENT` missing file/no card, `EROFS` read-only mount,
+`EMFILE` second open/busy, `ENOTSUP` rename/mkfs/ioctl, `EIO` driver/bus/sync/
+flush/close failure, `EINVAL` raw mode/invalid mode or path. A failed `flush` or
+`close` raises `EIO`, marks the handle closed and releases the host guard; data
+beyond the committed prefix is not guaranteed, so reopen and verify before
+retrying. See the [shared VFS facade contract](https://github.com/syntax1269/I2C-microSD-Expansion/blob/main/docs/vfs-facade.md).
 
 See the [raw block mode guide](https://github.com/syntax1269/I2C-microSD-Expansion/blob/main/docs/raw-block-mode.md) for the mode-switch contract, destructive-write warnings and recovery.
 
@@ -197,3 +226,8 @@ see the [Protocol Reference](../wiki/Protocol-Reference.md). `config` exposes
 tunables such as `WRITE_CHUNK_MAX` (512), `READ_CHUNK_MAX` (1024),
 `FLOW_POLL_MS` / `READ_POLL_MS` (1 ms), `OP_TIMEOUT_MS`,
 `COMMIT_TIMEOUT_MS`, `FORMAT_TIMEOUT_MS`, and `BITBANG_MAX`.
+
+
+## Ownership and concurrency
+
+Multiple modules at different addresses on one bus are supported with separate `I2CmicroSD` instances. One active host controller owns each module/address; one active file session and one async operation are allowed per module. The library supplies no shared-bus lock across instances: serialize bus access if sharing a bus across execution contexts, never call from an ISR, and do not make concurrent or reentrant calls on the same instance. See the [central contract](https://github.com/syntax1269/I2C-microSD-Expansion/blob/main/docs/concurrency-and-ownership.md).

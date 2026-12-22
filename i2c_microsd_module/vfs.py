@@ -114,6 +114,13 @@ class _I2CFile:
     def flush(self):
         self._check_open()
         if self._writable and not self._inner.sync():
+            self._closed = True
+            try:
+                self._inner.close()
+            except Exception:
+                pass
+            finally:
+                self._vfs._file_in_use = False
             raise OSError(EIO, "flush failed")
 
     def close(self):

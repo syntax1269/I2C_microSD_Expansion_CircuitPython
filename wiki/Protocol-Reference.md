@@ -303,12 +303,22 @@ through `STATUS.result`; `0x3F` is authoritative and the only size query that
 reports files at or above 4 GiB.
 
 **Queries with an open session.** `FILE_SIZE`, `FILE_SIZE64`, `FILE_EXISTS` and
-`IS_DIRECTORY` are legal while a file is open and leave the session, cursor and
-read stream unchanged. They still replace the sticky `STATUS.result` latch, so
-write-progress polling (`result >= baseline + bytes`) is not reliable until a
-queued operation such as `CLOSE_FLUSH` clears the latch; a size query of a file
-open for writing also reports its last closed size (0 for a new file) until
+`IS_DIRECTORY` do not change the session, cursor or read stream on the wire.
+They still replace the sticky `STATUS.result` latch, so write-progress polling
+(`result >= baseline + bytes`) is not reliable after a query until a queued
+operation such as `CLOSE_FLUSH` clears the latch; a size query of a file open
+for writing also reports its last closed size (0 for a new file) until
 `CLOSE_FLUSH`.
+
+**Host query guard during a writable streaming session.** Revision 2 host
+libraries refuse `FILE_SIZE`, `FILE_SIZE64`, `FILE_EXISTS` and `IS_DIRECTORY`
+locally with `INVALID` and no I²C traffic while a writable streaming session is
+open (a file opened for write or read/write, not append, not read-only and not
+an active read-only stream). This keeps the commit counter in `STATUS.result`
+unambiguous for `sync()`. A query on a read-only handle, an append handle, or
+after the read stream has taken over the handle is allowed. This is a host-side
+guard; the wire protocol and revision number are unchanged, and a future
+revision may separate the commit counter from the generic query latch.
 
 **Cursor lifetime.** One cursor belongs to the module's active file: set to 0
 by `OPEN_WRITE`, `OPEN_READ`, `OPEN_RDWR` on a new path and `FORMAT`; restored
@@ -389,11 +399,13 @@ does **not** set its direction — use the `SET_MODE` commands (`0x10`/`0x12`/
 > it. Then poll STATUS until `opDone` advances (it is an 8-bit counter that
 > wraps). Only then did the operation actually finish.
 >
-> **2. `result` is a sticky latch.** Queries (`FILE_SIZE`, `FILE_EXISTS`,
-> `IS_DIRECTORY`) and the write-commit counter report through `STATUS.result`.
-> Read it *after* the op completes; it holds until the next operation starts.
-> For a write, `result` is the cumulative byte count committed to the card —
-> wait until `result >= baseline + bytes_written` before declaring success.
+> **2. `result` is a sticky latch.** Queries (`FILE_SIZE`, `FILE_SIZE64`,
+> `FILE_EXISTS`, `IS_DIRECTORY`) and the write-commit counter report through
+> `STATUS.result`. Read it *after* the op completes; it holds until the next
+> operation starts. For a write, `result` is the cumulative byte count committed
+> to the card — wait until `result >= baseline + bytes_written` before declaring
+> success. Host libraries refuse those metadata queries during a writable
+> streaming session so the counter cannot be replaced by a query result.
 
 Those two rules are the complete completion algorithm: wait for `opDone` to
 advance, then read `result`.
@@ -404,7 +416,11 @@ advance, then read `result`.
   bytes to the card and closes the open file. Host `sync()` waits for the
   committed byte count without closing; host `close()` waits for commit and then
   sends `CLOSE_FLUSH`. Both wait for `opDone` and the commit count before
-  reporting success.
+  reporting success. If no bytes were written in the current streaming write
+  session and an error is already latched (for example from a refused seek),
+  `sync()` returns success without polling and keeps the latched error; `close()`
+  still performs the close barrier. While an asynchronous operation is pending,
+  `sync()` refuses locally with `INVALID` and sends no transaction.
 - A successful commit means the module has written and closed its side of the
   file. It is not a power-failure transaction guarantee: the SD card may still
   be finishing internal flash programming, and power loss during a directory or

@@ -2,6 +2,23 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.31] - 2026-12-21
+
+### Fixed
+
+- Metadata queries (`FILE_SIZE`, `FILE_SIZE64`, `FILE_EXISTS`, `IS_DIRECTORY`)
+  are refused locally with `INVALID` and no bus traffic while a writable
+  streaming file session is open. Read-only and append handles may query.
+- `sync()` refuses locally with `INVALID` while an asynchronous operation is
+  pending; a zero-write write session returns true without polling and
+  preserves the latched error.
+- The VFS facade closes the handle and releases the host guard after a failed
+  `flush()` or `close()` (`EIO`), and documents the shared support table,
+  exception mapping and raw-mode refusal.
+- During the 1.0.30 development cycle the zero-write sync behavior briefly
+  changed; 1.0.31 ships the consistent documented contract (zero-write sync
+  returns true without polling and preserves the latched error).
+
 ## [1.0.30] - 2026-12-21
 
 ### Fixed

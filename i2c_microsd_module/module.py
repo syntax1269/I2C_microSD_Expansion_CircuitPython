@@ -854,6 +854,22 @@ class I2CmicroSD:
             return False
         return True
 
+    def _firmware_error(self, err):
+        """Map a STATUS.error byte to the normalized MicroSDExpError code."""
+        if err == protocol.MICROSDEXP_ERR_NO_FILE:
+            return MicroSDExpError.NO_FILE
+        if err == protocol.MICROSDEXP_ERR_OPEN:
+            return MicroSDExpError.OPEN_FAIL
+        if err == protocol.MICROSDEXP_ERR_CARD:
+            return MicroSDExpError.CARD_ERR
+        if err == protocol.MICROSDEXP_ERR_QUEUE:
+            return MicroSDExpError.QUEUE_FULL
+        if err == protocol.MICROSDEXP_ERR_INVALID:
+            return MicroSDExpError.INVALID
+        if err == protocol.MICROSDEXP_ERR_OVERFLOW:
+            return MicroSDExpError.OVERFLOW
+        return MicroSDExpError.CARD_ERR
+
     def _legacy_op(self, cmd, path, want_result=False):
         """doneBefore -> 0x01 -> cmd -> wait -> STATUS.result latch."""
         if not self._guard_file_mode():
@@ -913,8 +929,18 @@ class I2CmicroSD:
             return False
         return self._legacy_op(protocol.MICROSDEXP_CMD_REMOVE_FILE, path)[0] == 0
 
+    def _reject_metadata_query_during_write(self):
+        """Refuse metadata queries while a writable stream owns the latch."""
+        if (self._file_open and not self._append_mode
+                and not self._read_only and not self._read_started):
+            self._last_error = MicroSDExpError.INVALID
+            return True
+        return False
+
     def exists_checked(self, path):
         """Return (ok, exists). ``ok`` is False on I2C/card/path error."""
+        if self._reject_metadata_query_during_write():
+            return (False, False)
         if not self.valid_path(path):
             return (False, False)
         err, res = self._legacy_op(protocol.MICROSDEXP_CMD_FILE_EXISTS, path, want_result=True)
@@ -926,6 +952,8 @@ class I2CmicroSD:
 
     def file_size_checked(self, path):
         """Return (ok, size_bytes). ``ok`` distinguishes 0 bytes from an error."""
+        if self._reject_metadata_query_during_write():
+            return (False, 0)
         if not self.valid_path(path):
             return (False, 0)
         err, res = self._legacy_op(protocol.MICROSDEXP_CMD_FILE_SIZE, path, want_result=True)
@@ -946,6 +974,8 @@ class I2CmicroSD:
         :meth:`file_size_checked`. ``ok`` is False on bus, card, raw-mode,
         capability or short-frame failure.
         """
+        if self._reject_metadata_query_during_write():
+            return (False, 0)
         if not self._guard_file_mode():
             return (False, 0)
         if not self._require_capability(protocol.MICROSDEXP_CAP_SEEK):
@@ -973,9 +1003,7 @@ class I2CmicroSD:
             self._last_error = MicroSDExpError.TIMEOUT
             return (False, 0)
         if err != 0:
-            self._last_error = (MicroSDExpError.OPEN_FAIL
-                                if err == protocol.MICROSDEXP_ERR_OPEN
-                                else MicroSDExpError.CARD_ERR)
+            self._last_error = self._firmware_error(err)
             return (False, 0)
         buf = bytearray(8)
         if self._write_then_read(bytes([protocol.MICROSDEXP_CMD_FILE_SIZE64]),
@@ -991,6 +1019,8 @@ class I2CmicroSD:
 
     def is_directory_checked(self, path):
         """Return (ok, is_directory). ``ok`` is False on error."""
+        if self._reject_metadata_query_during_write():
+            return (False, False)
         if not self.valid_path(path):
             return (False, False)
         err, res = self._legacy_op(protocol.MICROSDEXP_CMD_IS_DIRECTORY, path, want_result=True)
@@ -1266,7 +1296,10 @@ class I2CmicroSD:
     def _async_submit_open(self, cmd, path, op, kind):
         if not self._guard_file_mode():
             return False
-        if self._async_pending or not self.valid_path(path):
+        if self._async_pending:
+            self._last_error = MicroSDExpError.INVALID
+            return False
+        if not self.valid_path(path):
             return False
         st = self.read_status()
         if st is None:
@@ -2522,11 +2555,22 @@ class I2CmicroSD:
         return out
 
     def sync(self):
+        """Wait for committed bytes without closing.
+
+        Returns ``True`` when the committed counter reached the bytes written;
+        no polling and no new error when no file is open or the handle is a
+        read-only, active-read or append stream. With a writable streaming
+        handle and zero bytes written in this session, a latched error is kept
+        and ``True`` is returned without polling. While an async operation is
+        pending, returns ``False`` with ``INVALID`` and sends no transaction.
+        """
         if self._async_pending:
             self._last_error = MicroSDExpError.INVALID
             return False
         if (not self._file_open or self._append_mode or self._read_started
                 or self._read_only):
+            return True
+        if self._written == 0 and self._last_error != MicroSDExpError.OK:
             return True
         target = self._base_written + self._written
         ok = self.wait_for_committed(target)

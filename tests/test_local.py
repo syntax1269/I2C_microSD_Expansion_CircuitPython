@@ -720,9 +720,9 @@ def test_single_handle_guardrails():
     assert not b.rmdir("DIR")
     assert not b.remove("B.TXT")
     assert b.last_error == MicroSDExpError.INVALID
-    # Read-only queries are still allowed.
-    ok, present = b.exists_checked("B.TXT")
-    assert ok and present
+    # Metadata queries are refused locally while a writable stream is open.
+    assert not b.exists("B.TXT")
+    assert b.last_error == MicroSDExpError.INVALID
 
     # Switching to a read auto-closes A cleanly; A's bytes survive.
     r = b.open("B.TXT", "r")
@@ -731,6 +731,8 @@ def test_single_handle_guardrails():
     chk = b.open("A.TXT", "r")
     assert chk.read(16) == b"PAYLOAD"
     chk.close()
+    ok, present = b.exists_checked("B.TXT")
+    assert ok and present
 
     print("test_single_handle_guardrails PASS")
 
@@ -1591,6 +1593,108 @@ def test_vfs_facade():
     print("test_vfs_facade PASS")
 
 
+def test_vfs_support_table():
+    """Pin every supported VFS operation and documented OSError mapping."""
+    dev = make_microSDexp()
+    assert dev.begin()
+    vfs = I2CmicroSDVfs(dev)
+
+    def expect(errno, fn):
+        try:
+            fn()
+        except OSError as exc:
+            assert exc.args[0] == errno, (exc.args, errno)
+            return
+        raise AssertionError("expected OSError(%d)" % errno)
+
+    expect(95, lambda: vfs.mount(mkfs=True))
+    expect(95, lambda: vfs.rename("/A.TXT", "/B.TXT"))
+    expect(95, lambda: vfs.ioctl(99))
+    vfs.mount()
+    for bad_mode in ("x", "r+", "w+", "a+"):
+        expect(22, lambda m=bad_mode: vfs.open("/A.TXT", m))
+    vfs.mount(readonly=True)
+    expect(30, lambda: vfs.open("/A.TXT", "w"))
+    vfs.mount()
+
+    with vfs.open("/S.TXT", "w") as handle:
+        assert handle.write(b"hi") == 2
+        handle.flush()
+        assert handle.writable() and not handle.readable()
+    with vfs.open("/S.TXT", "a") as handle:
+        assert handle.write(b"!") == 1
+    with vfs.open("/S.TXT", "rb") as handle:
+        buf = bytearray(1)
+        assert handle.readinto(buf) == 1 and bytes(buf) == b"h"
+        assert handle.read() == b"i!"
+    holder = vfs.open("/S.TXT", "r")
+    expect(24, lambda: vfs.open("/S.TXT", "r"))
+    holder.close()
+    assert vfs.listdir("/") == ["S.TXT"]
+    assert list(vfs.ilistdir("/"))[0][0] == "S.TXT"
+    assert vfs.stat("/S.TXT")[0] == 0x8000
+    assert vfs.statvfs("/")[0] == 512
+    vfs.mkdir("/D")
+    vfs.rmdir("/D")
+    vfs.remove("/S.TXT")
+    vfs.sync()
+    assert vfs.ioctl(1) == 0
+    assert vfs.ioctl(3) == 0
+
+    # Failed flush maps to EIO, closes the handle and releases the host guard.
+    handle = vfs.open("/F.TXT", "w")
+    handle.write(b"a")
+    original_sync = handle._inner.sync
+    handle._inner.sync = lambda: False
+    expect(5, handle.flush)
+    handle._inner.sync = original_sync
+    assert handle.closed and not vfs._file_in_use
+    with vfs.open("/F.TXT", "r") as reopened:
+        assert reopened.read() == b"a"
+
+    # Failed close maps to EIO and releases the guard so a reopen succeeds.
+    handle = vfs.open("/C.TXT", "w")
+    handle.write(b"c")
+    original_close = handle._inner.close
+
+    def bad_close():
+        original_close()
+        return False
+
+    handle._inner.close = bad_close
+    expect(5, handle.close)
+    assert handle.closed and not vfs._file_in_use
+    with vfs.open("/C.TXT", "r") as reopened:
+        assert reopened.read() == b"c"
+    vfs.remove("/F.TXT")
+    vfs.remove("/C.TXT")
+
+    # Raw mode refuses every file VFS call with EINVAL before bus traffic.
+    saved_caps = dev._caps
+
+    class _Caps:
+        current_storage_mode = 1
+        max_file_name = 255
+
+    dev._caps = _Caps()
+    for action in (
+        lambda: vfs.mount(),
+        lambda: vfs.open("/X.TXT", "r"),
+        lambda: vfs.listdir("/"),
+        lambda: list(vfs.ilistdir("/")),
+        lambda: vfs.stat("/"),
+        lambda: vfs.statvfs("/"),
+        lambda: vfs.mkdir("/X"),
+        lambda: vfs.remove("/X.TXT"),
+        lambda: vfs.rmdir("/X"),
+        lambda: vfs.sync(),
+    ):
+        expect(22, action)
+    dev._caps = saved_caps
+    assert vfs.ioctl(2) == 0
+    print("test_vfs_support_table PASS")
+
+
 def test_raw_mode_guard():
     """Cached raw-mode capability frame rejects file-tier calls without bus I/O."""
     assert protocol.MICROSDEXP_CMD_RAW_READ_SECTOR == 0x50
@@ -1805,7 +1909,8 @@ def test_seek_tell_open_read_write():
     assert b.seek(3)
     assert b.close()
     assert b.open_read_write("POS.BIN")
-    assert b.file_size64("POS.BIN") == 10
+    assert b.file_size64("POS.BIN") == 0
+    assert b.last_error == MicroSDExpError.INVALID
     assert b.position() == 3
     assert b.seek(6)
     assert b.write(b"ABC") == 3
@@ -1906,8 +2011,10 @@ def test_file_size64_and_capability_gate():
     assert d.open_read_write("NEW64.BIN")
     assert d.tell() == 0
     assert d.seek(0)
-    assert d.file_size64_checked("NEW64.BIN") == (True, 0)
+    assert d.file_size64_checked("NEW64.BIN") == (False, 0)
+    assert d.last_error == MicroSDExpError.INVALID
     assert d.close()
+    assert d.file_size64_checked("NEW64.BIN") == (True, 0)
     print("test_file_size64_and_capability_gate PASS")
 
 
@@ -2000,6 +2107,65 @@ def test_capability_missing_frame_baseline():
     print("test_capability_missing_frame_baseline PASS")
 
 
+def test_metadata_queries_refused_during_write_session():
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_write("/X.TXT")
+    assert b.write(b"ABCD") == 4
+    before = dev.transactions
+    assert b.exists("/X.TXT") is False
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.file_size("/X.TXT") == 0
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.file_size64("/X.TXT") == 0
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.is_directory("/X.TXT") is False
+    assert b.last_error == MicroSDExpError.INVALID
+    assert dev.transactions == before
+    assert b.sync() is True
+    assert b.write(b"EF") == 2
+    assert b.close() is True
+    assert b.open_read("/X.TXT") is True
+    assert b.file_size64("/X.TXT") == 6
+    assert b.read(6) == b"ABCDEF"
+    print("test_metadata_queries_refused_during_write_session PASS")
+
+
+def test_metadata_queries_allowed_on_read_and_after_failed_query():
+    dev = MockI2CDevice()
+    dev._seed_file("READ.TXT", b"READ")
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_read("READ.TXT") is True
+    assert b.exists("READ.TXT") is True
+    assert b.file_size("READ.TXT") == 4
+    assert b.is_directory("READ.TXT") is False
+    assert b.file_size64("READ.TXT") == 4
+    assert b.read(2) == b"RE"
+    dev.nack_cmds.append(protocol.MICROSDEXP_CMD_FILE_SIZE)
+    assert b.file_size_checked("READ.TXT") == (False, 0)
+    assert b.last_error != MicroSDExpError.OK
+    assert b.read(2) == b"AD"  # failed query did not disturb the read cursor
+    assert b.close() is True
+    print("test_metadata_queries_allowed_on_read_and_after_failed_query PASS")
+
+
+def test_zero_write_sync_preserves_failed_seek_error():
+    dev = MockI2CDevice()
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_write("ZS.TXT") is True
+    assert b.seek(2) is False
+    assert b.last_error == MicroSDExpError.INVALID
+    before = dev.transactions
+    assert b.sync() is True
+    assert b.last_error == MicroSDExpError.INVALID
+    assert dev.transactions == before
+    assert b.close() is True
+    print("test_zero_write_sync_preserves_failed_seek_error PASS")
+
+
 def test_sync_preserves_card_error():
     dev = MockI2CDevice()
     b = I2CmicroSD(dev, scl_hz=400000)
@@ -2071,6 +2237,7 @@ def test_pending_async_refuses_legacy_queries():
         lambda: b.seek(0),
         lambda: b.format(0),
         lambda: b.set_block_mode(0),
+        lambda: b.sync(),
         lambda: b.close(),
     ):
         assert call() is False
@@ -2079,8 +2246,10 @@ def test_pending_async_refuses_legacy_queries():
     assert b._async_pending
     dev.release_held()
     assert b.poll_op(op) == 0
-    assert b.exists_checked("PRE.TXT") == (True, True)
+    assert b.exists_checked("PRE.TXT") == (False, False)
+    assert b.last_error == MicroSDExpError.INVALID
     assert b.close()
+    assert b.exists_checked("PRE.TXT") == (True, True)
     print("test_pending_async_refuses_legacy_queries PASS")
 
 
@@ -2245,6 +2414,174 @@ def test_scenario_unexpected_bus_response():
     test_begin_rejects_decoy()
 
 
+def test_scenario_metadata_query_guard():
+    """metadata-query-guard: writable stream refuses metadata queries locally."""
+    test_metadata_queries_refused_during_write_session()
+    test_metadata_queries_allowed_on_read_and_after_failed_query()
+
+
+def test_scenario_zero_write_sync():
+    """zero-write-sync: zero-write sync preserves a latched error and sends nothing."""
+    test_zero_write_sync_preserves_failed_seek_error()
+
+
+def test_scenario_opdone_wrap():
+    """opdone-wrap: opDone 255 -> 0 completes; reset-to-0 IDLE still times out."""
+    b = make_microSDexp()
+    assert b.begin()
+
+    class _St:
+        def __init__(self, done, state=protocol.MICROSDEXP_ST_COMPLETE, error=0):
+            self.op_done = done
+            self.state = state
+            self.error = error
+            self.result = 0
+
+    frames = iter([_St(255), _St(0)])
+    b.read_status = lambda: next(frames)
+    assert b.wait_for_op_complete(255, timeout_ms=50, scale=False) == 0
+    assert b.last_error == MicroSDExpError.OK
+    b.read_status = lambda: _St(0, protocol.MICROSDEXP_ST_IDLE)
+    assert b.wait_for_op_complete(0, timeout_ms=2, scale=False) == -1
+    assert b.last_error == MicroSDExpError.TIMEOUT
+
+
+def test_scenario_queue_full_overflow():
+    """queue-full-overflow: STATUS QUEUE/OVERFLOW map and retry keeps data intact."""
+    b = make_microSDexp()
+    assert b.begin()
+    assert b.write_file("Q.TXT", b"data")
+    real_status = b.read_status
+
+    class _St:
+        def __init__(self, done, error=0):
+            self.op_done = done
+            self.state = protocol.MICROSDEXP_ST_COMPLETE
+            self.error = error
+            self.result = 0
+
+    for wire, expected in (
+        (protocol.MICROSDEXP_ERR_QUEUE, MicroSDExpError.QUEUE_FULL),
+        (protocol.MICROSDEXP_ERR_OVERFLOW, MicroSDExpError.OVERFLOW),
+    ):
+        frames = iter([_St(10), _St(11, wire)])
+        b.read_status = lambda frames=frames: next(frames)
+        assert b.file_size64_checked("Q.TXT") == (False, 0)
+        assert b.last_error == expected
+    b.read_status = real_status
+    assert b.file_size64_checked("Q.TXT") == (True, 4)
+    assert b.open_read("Q.TXT")
+    assert b.read(8) == b"data"
+    assert b.close()
+
+
+def test_scenario_interrupted_streaming_write():
+    """interrupted-streaming-write: failed second chunk keeps the readable prefix."""
+    b = make_microSDexp()
+    assert b.begin()
+    assert b.open_write("IS.TXT")
+    first = b"FIRST-"
+    assert b.write(first) == len(first)
+    dev = b._device
+    dev._state = protocol.MICROSDEXP_ST_ERROR
+    dev._error = protocol.MICROSDEXP_ERR_CARD
+    dev.nack_cmds = [protocol.MICROSDEXP_CMD_WRITE]
+    assert b.write(b"SECOND") == 0
+    assert b.last_error == MicroSDExpError.CARD_ERR
+    assert not b.file_open
+    dev._state = protocol.MICROSDEXP_ST_COMPLETE
+    dev._error = protocol.MICROSDEXP_ERR_NONE
+    assert b.close()
+    assert b.open_read("IS.TXT")
+    assert b.read(32) == first
+    assert b.close()
+    assert b.write_file("IS.TXT", b"retry")
+    assert b.open_read("IS.TXT")
+    assert b.read(32) == b"retry"
+    assert b.close()
+
+
+def test_scenario_read_prefetch_seek():
+    """read-prefetch-seek: cursor advances on read and seek back reads exact bytes."""
+    b = make_microSDexp()
+    assert b.begin()
+    assert b.write_file("PREF.TXT", b"0123456789ABCDEF")
+    assert b.open_read("PREF.TXT")
+    assert b.seek(4)
+    assert b.tell() == 4
+    assert b.read(4) == b"4567"
+    assert b.tell() == 8
+    assert b.read(64) == b"89ABCDEF"
+    assert b.seek(2)
+    assert b.tell() == 2
+    assert b.read(4) == b"2345"
+    assert b.tell() == 6
+    assert b.close()
+
+
+def test_scenario_stale_capability_cache():
+    """stale-capability-cache: reboot/malformed refresh clears and valid refresh restores."""
+    dev = MockI2CDevice()
+    good = build_caps_frame(
+        6, 1, SIX_PIN_MASKS,
+        features_a=(protocol.MICROSDEXP_CAP_SEEK | protocol.MICROSDEXP_CAP_TELL),
+    )
+    dev._caps_frame = build_caps_frame(6, 1, SIX_PIN_MASKS, features_a=0)
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b._caps_ok
+    before = dev.transactions
+    assert b.file_size64_checked("S.TXT") == (False, 0)
+    assert b.last_error == MicroSDExpError.UNSUPPORTED
+    assert dev.transactions == before
+    assert b.reboot()
+    assert not b._caps_ok
+    dev._caps_frame = good[:12]
+    assert b.capabilities() is None
+    assert not b._caps_ok
+    dev._caps_frame = good
+    assert b.capabilities() is not None
+    assert b._caps_ok
+    assert b.write_file("S.TXT", b"12")
+    assert b.file_size64_checked("S.TXT") == (True, 2)
+
+
+def test_scenario_one_open_file():
+    """one-open-file: guarded second open and pending async submit refuse locally."""
+    b = make_microSDexp()
+    assert b.begin()
+    vfs = I2CmicroSDVfs(b)
+    vfs.mount()
+    holder = vfs.open("/ONE.TXT", "w")
+    dev = b._device
+    before = dev.transactions
+    try:
+        vfs.open("/TWO.TXT", "w")
+    except OSError as exc:
+        assert exc.args[0] == 24
+    else:
+        raise AssertionError("second open did not raise EMFILE")
+    assert dev.transactions == before
+    holder.close()
+    reopened = vfs.open("/TWO.TXT", "w")
+    reopened.close()
+
+    dev2 = MockI2CDevice()
+    b2 = I2CmicroSD(dev2, scl_hz=400000)
+    assert b2.begin()
+    dev2.hold_ops = True
+    op = AsyncOp()
+    assert b2.begin_open_write("P1.TXT", op)
+    before = dev2.transactions
+    op2 = AsyncOp()
+    assert b2.begin_open_write("P2.TXT", op2) is False
+    assert b2.last_error == MicroSDExpError.INVALID
+    assert dev2.transactions == before
+    dev2.release_held()
+    assert b2.poll_op(op) == 0
+    assert b2.close()
+
+
 if __name__ == "__main__":
     test_begin()
     test_roundtrip_64k()
@@ -2298,6 +2635,7 @@ if __name__ == "__main__":
     test_no_retired_pin_names_or_scheme_tables()
     test_legacy_op_result_failure_is_not_success()
     test_vfs_facade()
+    test_vfs_support_table()
     test_seek_tell_open_read_write()
     test_file_size64_and_capability_gate()
     test_supports_b_uses_wire_bits()
@@ -2308,6 +2646,9 @@ if __name__ == "__main__":
     test_pending_async_refuses_legacy_queries()
     test_capability_missing_frame_baseline()
     test_sync_preserves_card_error()
+    test_metadata_queries_refused_during_write_session()
+    test_metadata_queries_allowed_on_read_and_after_failed_query()
+    test_zero_write_sync_preserves_failed_seek_error()
     test_wait_helpers_ignore_reboot()
     test_scenario_status_failed_short()
     test_scenario_nack_during_write()
@@ -2323,6 +2664,14 @@ if __name__ == "__main__":
     test_scenario_timeout_retry()
     test_scenario_malformed_stream()
     test_scenario_unexpected_bus_response()
+    test_scenario_metadata_query_guard()
+    test_scenario_zero_write_sync()
+    test_scenario_opdone_wrap()
+    test_scenario_queue_full_overflow()
+    test_scenario_interrupted_streaming_write()
+    test_scenario_read_prefetch_seek()
+    test_scenario_stale_capability_cache()
+    test_scenario_one_open_file()
     print("ALL PASS")
 
 
