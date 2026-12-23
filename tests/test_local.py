@@ -1512,6 +1512,37 @@ def test_legacy_op_result_failure_is_not_success():
     print("test_legacy_op_result_failure_is_not_success PASS")
 
 
+def test_vfs_stat_refused_during_write_session():
+    """stat() raises EIO while a writable facade handle owns the latch."""
+    dev = MockI2CDevice()
+    dev._seed_file("OTHER.TXT", b"x")
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    vfs = I2CmicroSDVfs(b)
+    vfs.mount()
+    handle = vfs.open("/W.TXT", "w")
+    assert handle.write(b"AB") == 2
+    try:
+        vfs.stat("/OTHER.TXT")
+    except OSError as exc:
+        assert exc.args[0] == 5, exc.args
+    else:
+        raise AssertionError("stat did not raise EIO during write session")
+    handle.close()
+    assert b.open_read_write("/W.TXT")
+    assert b.write(b"CD") == 2
+    assert b.seek(0)
+    assert len(b.read(2)) == 2
+    try:
+        vfs.stat("/OTHER.TXT")
+    except OSError as exc:
+        assert exc.args[0] == 5, exc.args
+    else:
+        raise AssertionError("stat did not raise EIO after write-then-read")
+    assert b.close()
+    assert vfs.stat("/OTHER.TXT")[0] == 0x8000
+
+
 def test_vfs_facade():
     """VFS facade: open r/w/a, single-file guard, stat/statvfs, dirs."""
     b = make_microSDexp()
@@ -2132,6 +2163,53 @@ def test_metadata_queries_refused_during_write_session():
     print("test_metadata_queries_refused_during_write_session PASS")
 
 
+def test_metadata_queries_refused_after_write_then_read():
+    """Write-then-read is still a writable session for the query guard."""
+    dev = MockI2CDevice()
+    dev._seed_file("RW.TXT", b"S" * 16)
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_read_write("RW.TXT")
+    assert b.write(b"W" * 100) == 100
+    assert b.seek(0)
+    assert len(b.read(8)) == 8
+    before = dev.transactions
+    assert b.exists("/OTHER.BIN") is False
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.file_size("/OTHER.BIN") == 0
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.file_size64("/OTHER.BIN") == 0
+    assert b.last_error == MicroSDExpError.INVALID
+    assert b.is_directory("/OTHER.BIN") is False
+    assert b.last_error == MicroSDExpError.INVALID
+    assert dev.transactions == before
+    assert b.close() is True
+
+
+def test_sync_waits_after_write_then_read():
+    """sync() targets the bytes written before a read starts on a read/write handle."""
+    dev = MockI2CDevice()
+    dev._seed_file("RW.TXT", b"S" * 16)
+    b = I2CmicroSD(dev, scl_hz=400000)
+    assert b.begin()
+    assert b.open_read_write("RW.TXT")
+    assert b.write(b"W" * 100) == 100
+    assert b.seek(0)
+    assert len(b.read(8)) == 8
+    seen = []
+    original = b.wait_for_committed
+    b.wait_for_committed = lambda target, timeout_ms=5: (
+        seen.append(target), False
+    )[1]
+    try:
+        assert b.sync() is False
+    finally:
+        b.wait_for_committed = original
+    assert seen == [100]
+    assert b._written == 100
+    assert b.close() is True
+
+
 def test_metadata_queries_allowed_on_read_and_after_failed_query():
     dev = MockI2CDevice()
     dev._seed_file("READ.TXT", b"READ")
@@ -2420,6 +2498,12 @@ def test_scenario_metadata_query_guard():
     test_metadata_queries_allowed_on_read_and_after_failed_query()
 
 
+def test_scenario_write_then_read_guard():
+    """write-then-read-guard: write-then-read session keeps the query guard and commit wait."""
+    test_metadata_queries_refused_after_write_then_read()
+    test_sync_waits_after_write_then_read()
+
+
 def test_scenario_zero_write_sync():
     """zero-write-sync: zero-write sync preserves a latched error and sends nothing."""
     test_zero_write_sync_preserves_failed_seek_error()
@@ -2635,6 +2719,7 @@ if __name__ == "__main__":
     test_no_retired_pin_names_or_scheme_tables()
     test_legacy_op_result_failure_is_not_success()
     test_vfs_facade()
+    test_vfs_stat_refused_during_write_session()
     test_vfs_support_table()
     test_seek_tell_open_read_write()
     test_file_size64_and_capability_gate()
@@ -2647,6 +2732,8 @@ if __name__ == "__main__":
     test_capability_missing_frame_baseline()
     test_sync_preserves_card_error()
     test_metadata_queries_refused_during_write_session()
+    test_metadata_queries_refused_after_write_then_read()
+    test_sync_waits_after_write_then_read()
     test_metadata_queries_allowed_on_read_and_after_failed_query()
     test_zero_write_sync_preserves_failed_seek_error()
     test_wait_helpers_ignore_reboot()
@@ -2665,6 +2752,7 @@ if __name__ == "__main__":
     test_scenario_malformed_stream()
     test_scenario_unexpected_bus_response()
     test_scenario_metadata_query_guard()
+    test_scenario_write_then_read_guard()
     test_scenario_zero_write_sync()
     test_scenario_opdone_wrap()
     test_scenario_queue_full_overflow()

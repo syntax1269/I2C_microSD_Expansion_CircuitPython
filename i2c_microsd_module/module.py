@@ -932,7 +932,8 @@ class I2CmicroSD:
     def _reject_metadata_query_during_write(self):
         """Refuse metadata queries while a writable stream owns the latch."""
         if (self._file_open and not self._append_mode
-                and not self._read_only and not self._read_started):
+                and not self._read_only
+                and not (self._read_started and self._written == 0)):
             self._last_error = MicroSDExpError.INVALID
             return True
         return False
@@ -2526,7 +2527,6 @@ class I2CmicroSD:
                     if total >= n:
                         self._last_error = MicroSDExpError.OK
                         self._last_active = time.monotonic()
-                        self._written = total
                         if want == len(rx):
                             return bytes(rx)
                         return bytes(memoryview(rx)[:want])
@@ -2551,24 +2551,24 @@ class I2CmicroSD:
             self._last_active = time.monotonic()
         if total > 0 or done:
             self._cursor_valid = False  # prefetch advances the module cursor
-        self._written = total
         return out
 
     def sync(self):
         """Wait for committed bytes without closing.
 
         Returns ``True`` when the committed counter reached the bytes written;
-        no polling and no new error when no file is open or the handle is a
-        read-only, active-read or append stream. With a writable streaming
-        handle and zero bytes written in this session, a latched error is kept
-        and ``True`` is returned without polling. While an async operation is
-        pending, returns ``False`` with ``INVALID`` and sends no transaction.
+        no polling and no new error when no file is open or the handle is
+        append, read-only, or a pure read stream with zero bytes written. With
+        a writable streaming handle and zero bytes written in this session, a
+        latched error is kept and ``True`` is returned without polling. While
+        an async operation is pending, returns ``False`` with ``INVALID`` and
+        sends no transaction.
         """
         if self._async_pending:
             self._last_error = MicroSDExpError.INVALID
             return False
-        if (not self._file_open or self._append_mode or self._read_started
-                or self._read_only):
+        if (not self._file_open or self._append_mode or self._read_only
+                or (self._read_started and self._written == 0)):
             return True
         if self._written == 0 and self._last_error != MicroSDExpError.OK:
             return True

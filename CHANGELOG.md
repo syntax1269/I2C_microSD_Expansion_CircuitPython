@@ -2,6 +2,18 @@
 
 All notable changes to the CircuitPython host library are documented here.
 
+## [1.0.32] - 2026-12-22
+
+### Fixed
+
+- Metadata queries (`FILE_SIZE`, `FILE_SIZE64`, `FILE_EXISTS`, `IS_DIRECTORY`)
+  stay refused locally with `INVALID` and no bus traffic after a read starts on
+  a read/write streaming handle.
+- `sync()` waits for written bytes after a read starts on a read/write handle.
+- `read()` no longer overwrites the written-byte counter.
+- VFS `stat()` raises `EIO` while a writable facade handle is open, including
+  after a read starts on a read/write handle.
+
 ## [1.0.31] - 2026-12-21
 
 ### Fixed
